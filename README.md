@@ -212,8 +212,14 @@ config.example.json         网页上游配置示例
 .env.example                环境变量参考
 docs/PROJECT_GUIDE.md        架构、配置、接口、维护和上传边界
 docs/VERIFICATION.md         本次验证记录
+LICENSE                     MIT 许可证
 ```
 
 运行数据、`data-e2e/`、`certs/`、`config.json`、`.env`、`node_modules/`、本机研究工作台 `tools/` 已排除上传，其中仅保留账号池示例。
 
-当前仓库未设置开源许可证；第三方依赖保留各自许可证。原生登录存储适配的实现参考信息见 [项目资料](docs/PROJECT_GUIDE.md)。
+## 许可证
+
+本项目以 [MIT 许可证](LICENSE) 发布，Copyright (c) 2026 Matey-ace。
+
+第三方依赖保留各自许可证：运行时依赖 `playwright` 为 Apache-2.0。
+原生登录存储适配的实现参考信息见 [项目资料](docs/PROJECT_GUIDE.md)。
