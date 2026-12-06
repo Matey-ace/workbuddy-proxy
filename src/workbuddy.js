@@ -4,6 +4,7 @@
 // 参考 dsh-connect-workbuddy 5.20.2：PRODUCT_UA / v3/config / modelPromotions / 多账号池
 import { randomUUID } from 'node:crypto';
 import { resolveTokens } from './creddecrypt.js';
+import { deriveStableConversationId, stableEnabled } from './affinity.js';
 import log from './logger.js';
 
 export const CN_BASE = process.env.WB_CN_CHAT_BASE || 'https://copilot.tencent.com';
@@ -11,8 +12,12 @@ export const GLOBAL_BASE = process.env.WB_GLOBAL_CHAT_BASE || 'https://www.workb
 export const CN_BILLING = process.env.WB_CN_BILLING_BASE || 'https://www.codebuddy.cn';
 export const GLOBAL_BILLING = process.env.WB_GLOBAL_BILLING_BASE || 'https://www.workbuddy.ai';
 
-// 5.8.3 桌面 App 的正式 UA（app 版本两次 + CLI 版本一次）
+// 5.8.3 桌面 App 的正式 UA（app 版本两次 + CLI 版本一次）—— 国内版 /v3/config 用
 export const PRODUCT_UA = process.env.WB_PRODUCT_UA || 'WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0';
+// 国际版网关的 app 渠道：只有 `WorkBuddy/<version>`，不带 CLI 段。
+// 实测 2026-11-06（插件注释 + 本机复现）：同一 token 同一 URL，仅 UA 不同，
+// 国际版 /v3/config 返回的目录就不一样 —— 带 CLI 段读不到 cli agent 名单。
+export const GLOBAL_PRODUCT_UA = process.env.WB_GLOBAL_PRODUCT_UA || 'WorkBuddy/5.8.3';
 export const CLIENT_UA = process.env.WB_CLIENT_UA || 'CLI/2.63.2 CodeBuddy/2.63.2';
 const APP_VERSION = { cn: process.env.WB_APP_VERSION || '5.8.3', ai: process.env.WB_AI_APP_VERSION || '5.8.3' };
 const CACHE_TTL = 5 * 60 * 1000;
@@ -63,7 +68,7 @@ export function appVersion(region) {
   return APP_VERSION[productOfRegion(region)];
 }
 
-function baseHeaders(cred, { conversation = false, productConfig = false } = {}) {
+function baseHeaders(cred, { conversation = false, productConfig = false, body = null } = {}) {
   const billing = billingBase(cred.domain);
   const v = appVersion(cred.region);
   const h = {
@@ -71,8 +76,8 @@ function baseHeaders(cred, { conversation = false, productConfig = false } = {})
     'X-Requested-With': 'XMLHttpRequest',
     Origin: billing,
     Referer: billing + '/',
-    // /v3/config 按 UA 分渠道：必须用 App 自身的 PRODUCT_UA 才拿得到 app 渠道目录
-    'User-Agent': productConfig ? PRODUCT_UA : CLIENT_UA,
+    // /v3/config 按 UA 分渠道：国内版要 App 完整 UA，国际版只要 WorkBuddy/<ver>
+    'User-Agent': productConfig ? (productOfRegion(cred.region) === 'ai' ? GLOBAL_PRODUCT_UA : PRODUCT_UA) : CLIENT_UA,
     'Content-Type': 'application/json',
     Authorization: 'Bearer ' + cred.accessToken,
     'X-User-Id': cred.uid || '',
@@ -92,9 +97,11 @@ function baseHeaders(cred, { conversation = false, productConfig = false } = {})
     h['X-No-Department-Info'] = '1';
   }
   if (conversation) {
-    const reqId = randomUUID();
-    h['X-Conversation-ID'] = randomUUID();
-    h['X-Conversation-Request-ID'] = reqId;
+    // X-Conversation-ID 用请求前缀派生的稳定值（缓存分区 / 路由亲和），
+    // 其余 id 每次新生成。拿不到稳定值时回退随机。
+    const stable = body ? deriveStableConversationId(body) : undefined;
+    h['X-Conversation-ID'] = stableEnabled() && stable ? stable : randomUUID();
+    h['X-Conversation-Request-ID'] = randomUUID();
     h['X-Conversation-Message-ID'] = randomUUID();
   }
   return h;
@@ -137,7 +144,7 @@ export async function chatCompletions(body, { signal, retryOnAuth = true, region
   const url = `${chatBase(cred.domain)}/v2/chat/completions`;
   let res;
   try {
-    res = await fetch(url, { method: 'POST', headers: baseHeaders(cred, { conversation: true }), body: JSON.stringify(payload), signal });
+    res = await fetch(url, { method: 'POST', headers: baseHeaders(cred, { conversation: true, body: payload }), body: JSON.stringify(payload), signal });
   } catch (e) {
     const err = new Error('连接 WorkBuddy 失败：' + e.message);
     err.status = 502;

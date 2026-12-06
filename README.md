@@ -119,6 +119,38 @@ print(reply.choices[0].message.content)
 
 国际版适配会补充缺少的 system 消息，并在需要时将上游流式结果聚合为非流式响应。具体可用模型请查询对应区域目录。
 
+### 与 dsh-connect-workbuddy 5.31.0 对齐
+
+本机参考插件为 `dsh-connect-workbuddy@5.31.0`（作者 dingminhua）。逐项比对后同步：
+
+| 项 | 变化 | 本仓库处理 |
+| --- | --- | --- |
+| AAD framing / keyId 派生 / 域名 / 端点 | 与 5.20.2 一致，未变 | 保持 |
+| 会话亲和性 | 5.24.15 起默认：`X-Conversation-ID` 由请求前缀派生稳定值 | 新增 `src/affinity.js` |
+| 国际版 `/v3/config` 的 UA | 国际版网关只认 `WorkBuddy/<ver>`，不带 CLI 段 | 拆出 `GLOBAL_PRODUCT_UA` |
+| 桌面程序定位 | `reg query` 在部分环境报错；国际版常不写卸载记录 | 改用 PowerShell 查注册表 + 盘符扫描 + 结果缓存 |
+
+**会话亲和性**：`X-Conversation-ID` 取 `SHA-256(model + system + 首条真实 user)` 的前 16 字节，
+按 v4 形状格式化；`X-Conversation-Request-ID` 与 `-Message-ID` 仍每次新生成。
+宿主注入的上下文块（`<system-reminder>` 等）不参与派生，避免亲和性失效。
+可用 `WB_STABLE_CONVERSATION_ID=0` 关闭，恢复每次随机。
+
+**国际版 UA**：同一 token、同一 URL，仅 UA 不同，国际版 `/v3/config` 返回的目录就不同
+（实测带 CLI 段 41 个模型且无 cli 名单，不带则为 59 个、cli 名单 18 个）。
+
+### 已知情况：国际版当前不可用
+
+本机 `E:\overseas workbuddy\WorkBuddyAI\` 目录下只剩 `version` 文件，`WorkBuddyAI.exe` 已被删除
+（2026-11-25 之后），因此取不到 at-rest 密钥，国际版无法解密凭据。
+重装国际版后自动恢复；国内版不受影响。
+
+若可执行文件位于非常规位置，可显式指定：
+
+```powershell
+$env:WORKBUDDY_AI_ELECTRON_BIN = 'D:\某目录\WorkBuddyAI.exe'
+npm start
+```
+
 ## 网页适配与账号池
 
 原生模式不适用时，可设置 `WB_UPSTREAM_MODE=web`，配置真实网页接口和登录信息：
@@ -149,15 +181,20 @@ print(reply.choices[0].message.content)
 | `WB_SNIFF_PORT` | `8899` | 抓包代理默认端口 |
 | `WORKBUDDY_AUTH_FILE` | 自动发现 | 原生登录资料路径覆盖 |
 | `WORKBUDDY_AI_AUTH_FILE` | 自动发现 | 国际版登录资料路径覆盖 |
+| `WORKBUDDY_ELECTRON_BIN` | 自动发现 | 国内版可执行文件路径覆盖 |
+| `WORKBUDDY_AI_ELECTRON_BIN` | 自动发现 | 国际版可执行文件路径覆盖 |
+| `WB_STABLE_CONVERSATION_ID` | `1` | 会话亲和性；`0` 关闭 |
+| `WB_PRODUCT_UA` / `WB_GLOBAL_PRODUCT_UA` | `WorkBuddy/5.8.3 …` | `/v3/config` 目录请求的 UA |
 
 更多变量见 [.env.example](.env.example) 与 [项目资料](docs/PROJECT_GUIDE.md)。默认密钥只适合本机试用；如调整监听地址，应同时设置自己的 API Key、管理口令及访问来源限制。调用记录包含完整对话内容，应按本机数据管理。
 
 ## 验证与维护
 
 ```powershell
-npm run selftest          # 工具调用解析器
+npm run selftest          # 工具调用解析器 + 会话亲和性
 node scripts/e2e.js       # 本地模拟上游，三套协议与鉴权
 node scripts/live.js      # 已启动服务的真实上游验证，会发起模型调用
+node scripts/uicheck.js   # 渲染管理台，抓取 JS 错误与布局问题
 ```
 
 本次整理的验证范围与结果见 [验证记录](docs/VERIFICATION.md)。模拟测试通过不代表真实账号、余额或全部模型已验证。

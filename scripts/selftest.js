@@ -15,8 +15,7 @@ function t(name, fn) {
   }
 }
 
-console.log('[1] 工具调用解析');
-t('fence 代码块解析', () => {
+console.log('[1] 工具调用解析');t('fence 代码块解析', () => {
   const ex = new ToolCallExtractor({ enabled: true, mode: 'auto' });
   const r = ex.push('好的，我来查一下：\n```json\n{"tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":{"city":"北京"}}}]}\n```\n');
   assert.equal(r.toolCalls.length, 1);
@@ -68,6 +67,25 @@ t('findClose 括号平衡', () => {
   assert.equal(s[findClose(s, s.indexOf('{'))], '}');
   assert.equal(findClose('{"a":', 0), -1);
 });
+
+console.log('[1.5] 会话亲和性');
+{
+  const { deriveStableConversationId } = await import('../src/affinity.js');
+  const base = { model: 'glm-5.3', messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hello' }] };
+  const id = deriveStableConversationId(base);
+  t('同前缀派生稳定', () => assert.equal(deriveStableConversationId(base), id));
+  t('v4 UUID 形状', () => assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/));
+  t('追加历史不变', () =>
+    assert.equal(deriveStableConversationId({ ...base, messages: [...base.messages, { role: 'assistant', content: 'x' }, { role: 'user', content: 'again' }] }), id));
+  t('换首条 user 则变', () =>
+    assert.notEqual(deriveStableConversationId({ ...base, messages: [base.messages[0], { role: 'user', content: 'other' }] }), id));
+  t('无 system 回退随机', () => assert.equal(deriveStableConversationId({ model: 'x', messages: [{ role: 'user', content: 'a' }] }), undefined));
+  t('跳过注入上下文块', () =>
+    assert.notEqual(
+      deriveStableConversationId({ model: 'glm-5.3', messages: [{ role: 'system', content: 's' }, { role: 'user', content: '<system-reminder>x</system-reminder>' }, { role: 'user', content: 'real' }] }),
+      undefined
+    ));
+}
 
 console.log('[2] 上游连通性（需要已配置凭证）');
 try {

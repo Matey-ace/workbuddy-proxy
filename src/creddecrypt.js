@@ -2,7 +2,7 @@
 // 原理：用 WorkBuddy.exe 自身作为 Electron Node 运行时（ELECTRON_RUN_AS_NODE=1），
 //       调用其私有 binding 取出 atRestSecretKey，再用 AES-256-GCM 解开 auth 字段。
 // 参考 dsh-connect-workbuddy 5.20.2 的实现（fieldAad / deriveAtRestKeyId / 多文件名）。
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createHash, createDecipheriv } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -73,7 +73,14 @@ function openField(key, env) {
 }
 
 // ---------- 定位 WorkBuddy.exe ----------
-export function findExe(product = 'cn') {
+const exeCache = { cn: null, ai: null };
+
+export function findExe(product = 'cn', { refresh = false } = {}) {
+  if (!refresh && exeCache[product]) {
+    try {
+      if (fs.existsSync(exeCache[product])) return exeCache[product];
+    } catch {}
+  }
   const envKey = product === 'ai' ? 'WORKBUDDY_AI_ELECTRON_BIN' : 'WORKBUDDY_ELECTRON_BIN';
   if (process.env[envKey]) return process.env[envKey];
   const cands = [];
@@ -117,33 +124,47 @@ export function findExe(product = 'cn') {
   }
   for (const c of cands) {
     try {
-      if (c && fs.existsSync(c)) return c;
+      if (c && fs.existsSync(c)) {
+        exeCache[product] = c;
+        return c;
+      }
     } catch {}
   }
   return null;
 }
 
 // 从注册表反查安装路径（国际版没有默认路径）
+// 用 PowerShell 而不是 reg.exe：reg 对含空格/中文的键名很脆，且转义容易出错。
 function regExeCandidates() {
   const out = { cn: [], ai: [] };
   try {
-    const { execFileSync } = require('node:child_process');
-    const keys = [
-      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-      'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    ];
-    for (const k of keys) {
-      let raw = '';
-      try {
-        raw = execFileSync('reg', ['query', k, '/s', '/v', 'DisplayIcon'], { encoding: 'utf8', timeout: 15000 });
-      } catch {}
-      for (const line of raw.split(/\r?\n/)) {
-        const m = line.match(/DisplayIcon\s+REG_SZ\s+(.+\.exe)/i);
-        if (!m) continue;
-        const exe = m[1].trim().replace(/,\s*\d+$/, '');
-        if (/WorkBuddyAI\.exe$/i.test(exe)) out.ai.push(exe);
-        else if (/WorkBuddy\.exe$/i.test(exe)) out.cn.push(exe);
-      }
+    const ps = `
+$keys = @(
+  'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+  'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
+)
+foreach ($k in $keys) {
+  Get-ItemProperty $k -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayIcon -match 'WorkBuddy' } |
+    ForEach-Object { $_.DisplayIcon }
+}`;
+    let raw = '';
+    try {
+      raw = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+        encoding: 'utf8',
+        timeout: 25000,
+        windowsHide: true,
+      });
+    } catch {}
+    for (const line of raw.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) continue;
+      const m = t.match(/(.+\.exe)/i);
+      if (!m) continue;
+      const exe = m[1].trim().replace(/,\s*\d+$/, '');
+      if (/WorkBuddyAI\.exe$/i.test(exe)) out.ai.push(exe);
+      else if (/WorkBuddy\.exe$/i.test(exe)) out.cn.push(exe);
     }
   } catch (e) {
     log.debug('注册表查询失败：', e.message);

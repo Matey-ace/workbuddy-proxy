@@ -230,8 +230,8 @@
   </div>
   <div class="nav-group">
     <div class="nav-label">监控</div>
-    <a class="nav-link" href="#reqBox">调用记录</a>
     <a class="nav-link" href="#catalogBox">模型目录</a>
+    <a class="nav-link" href="#reqBox">调用记录</a>
     <a class="nav-link" href="#nativeBox">原生直连</a>
     <a class="nav-link" href="#discoverBox">本机发现</a>
   </div>
@@ -273,6 +273,20 @@
 
   <div class="grid" id="cards"></div>
 
+  <section id="catalogBox">
+    <div class="sec-head">
+      <span class="sec-tag">CATALOG</span>
+      <div><h2>模型目录与额度</h2><p class="sec-desc">查看可用模型、积分倍率与账户余额。</p></div>
+      <div class="sec-ctrl"><select id="catalogRegion" class="inline-select"><option value="cn">国内版</option><option value="ai">国际版</option></select></div>
+    </div>
+    <div id="catalogBody" class="meta-line" style="font-size:13px;color:var(--txt-2)">点击「刷新目录」查看模型、积分倍率与余额。</div>
+    <div class="actions"><button class="ghost" id="btnCatalog">刷新目录</button></div>
+    <div class="table-wrap"><table id="catalogTable" class="hidden">
+      <thead><tr><th>模型</th><th>倍率</th><th>促销</th><th>图片</th><th>工具</th><th>上下文</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
   <section id="reqBox">
     <div class="sec-head">
       <span class="sec-tag">LIVE</span>
@@ -286,20 +300,6 @@
     </div>
     <div class="table-wrap"><table id="reqTable">
       <thead><tr><th>#</th><th>时间</th><th>协议</th><th>模型</th><th>状态</th><th>耗时</th><th>Tokens</th><th>来源</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table></div>
-  </section>
-
-  <section id="catalogBox">
-    <div class="sec-head">
-      <span class="sec-tag">CATALOG</span>
-      <div><h2>模型目录与额度</h2><p class="sec-desc">查看可用模型、积分倍率与账户余额。</p></div>
-      <div class="sec-ctrl"><select id="catalogRegion" class="inline-select"><option value="cn">国内版</option><option value="ai">国际版</option></select></div>
-    </div>
-    <div id="catalogBody" class="meta-line" style="font-size:13px;color:var(--txt-2)">点击「刷新目录」查看模型、积分倍率与余额。</div>
-    <div class="actions"><button class="ghost" id="btnCatalog">刷新目录</button></div>
-    <div class="table-wrap"><table id="catalogTable" class="hidden">
-      <thead><tr><th>模型</th><th>倍率</th><th>促销</th><th>图片</th><th>工具</th><th>上下文</th></tr></thead>
       <tbody></tbody>
     </table></div>
   </section>
