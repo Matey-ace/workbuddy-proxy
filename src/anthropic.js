@@ -68,13 +68,18 @@ async function nativeMessages(req, res, body, { limiter, logId }) {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
+  let accountLabel = 'native';
+
   try {
     const payload = { model, messages, stream: true, max_tokens: body.max_tokens, temperature: body.temperature, top_p: body.top_p, tools };
     for (const k of Object.keys(payload)) if (payload[k] === undefined) delete payload[k];
 
     const up = await wb.chatCompletions(payload, { signal: ac.signal, region: pickRegion() });
+    if (up?.wbAccountName) accountLabel = `native:${up.wbAccountName}`;
     if (!up.ok) {
       const t = await up.text().catch(() => '');
+      Stats.record({ ok: false, model, account: accountLabel, error: `upstream ${up.status}` });
+      if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: `上游 ${up.status}: ${t.slice(0, 300)}` });
       if (!res.headersSent) return json(res, up.status === 401 ? 401 : 502, { type: 'error', error: { type: 'upstream_error', message: `上游 ${up.status}`, detail: t.slice(0, 400) } });
     }
 
@@ -165,7 +170,7 @@ async function nativeMessages(req, res, body, { limiter, logId }) {
       send('message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: outputTokens || Math.ceil(text.length / 3) } });
       send('message_stop', { type: 'message_stop' });
       res.end();
-      if (logId) reqlog.finish(logId, { output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
+      if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
     } else {
       const content = [];
       if (text) content.push({ type: 'text', text });
@@ -186,17 +191,17 @@ async function nativeMessages(req, res, body, { limiter, logId }) {
         stop_sequence: null,
         usage: { input_tokens: 0, output_tokens: outputTokens || Math.ceil(text.length / 3) },
       });
-      if (logId) reqlog.finish(logId, { output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
+      if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
     }
-    Stats.record({ ok: true, model, prompt: 0, completion: outputTokens || Math.ceil(text.length / 3), stream, account: 'native', tools: toolBuf.size });
+    Stats.record({ ok: true, model, prompt: 0, completion: outputTokens || Math.ceil(text.length / 3), stream, account: accountLabel, tools: toolBuf.size });
   } catch (e) {
     if (e.name === 'AbortError') {
-      if (logId) reqlog.finish(logId, { status: 'aborted' });
+      if (logId) reqlog.finish(logId, { status: 'aborted', account: accountLabel });
       return;
     }
     log.error('native messages 失败：', e.message);
-    Stats.record({ ok: false, model, account: 'native', error: e.message });
-    if (logId) reqlog.finish(logId, { status: 'error', error: e.message });
+    Stats.record({ ok: false, model, account: accountLabel, error: e.message });
+    if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: e.message });
     if (stream && res.headersSent) {
       try {
         res.write(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'upstream_error', message: e.message } })}\n\n`);

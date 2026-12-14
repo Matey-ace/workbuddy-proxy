@@ -10,6 +10,8 @@ import * as upstream from './upstream.js';
 import * as mitm from './mitm.js';
 import * as localdiscover from './localdiscover.js';
 import * as wb from './workbuddy.js';
+import * as vault from './vault.js';
+import * as pool from './pool.js';
 import * as reqlog from './reqlog.js';
 import { Stats } from './stats.js';
 import { Limiter } from './queue.js';
@@ -308,8 +310,9 @@ async function handleAdminApi(req, res, p, url) {
   }
 
   if (p === '/api/native/status' && method === 'GET') {
-    const region = (url.searchParams.get('region') || 'cn').toLowerCase() === 'ai' ? 'global' : 'cn';
+    const region = vault.normalizeRegion(url.searchParams.get('region') || 'cn');
     const cred = await wb.getCredentials(region);
+    const prefs = pool.readPoolPrefs(region);
     const redacted = !adminOk(req);
     return send({
       ok: cred.ok,
@@ -326,7 +329,125 @@ async function handleAdminApi(req, res, p, url) {
       source: cred.source || null,
       mode: process.env.WB_UPSTREAM_MODE || 'auto',
       models: models.list().map((m) => m.id),
+      activeAccount: cred.ok
+        ? {
+            id: cred.accountId || '',
+            name: redacted ? '' : cred.accountName || cred.name || '',
+            enterprise: Boolean(cred.enterprise || cred.enterpriseId),
+            source: cred.source || '',
+          }
+        : null,
+      pool: {
+        enabled: prefs.enabled,
+        memberCount: prefs.memberAccountIds.length,
+        autoCheckin: region === 'cn' ? prefs.autoCheckin : false,
+        autoCheckinToday: region === 'cn' ? pool.todayAutoCheckinSummary(pool.readAutoCheckinState('cn')) : null,
+      },
     });
+  }
+  if (p === '/api/native/pool' && method === 'GET') {
+    const region = vault.normalizeRegion(url.searchParams.get('region') || 'cn');
+    const detail = url.searchParams.get('detail') === 'full' ? 'full' : 'fast';
+    return send(await pool.getPoolSnapshot(region, { detail }));
+  }
+  if (p === '/api/native/pool/config' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    pool.writePoolPrefs(region, {
+      enabled: b.enabled,
+      selectedAccountId: b.selectedAccountId,
+      memberAccountIds: b.memberAccountIds,
+      orderAccountIds: b.orderAccountIds,
+      targetModelId: b.targetModelId,
+      probeInputTokens: b.probeInputTokens,
+      autoCheckin: b.autoCheckin,
+    });
+    pool.syncAutoCheckin();
+    return send(await pool.getPoolSnapshot(region, { detail: 'fast' }));
+  }
+  if (p === '/api/native/pool/rescan' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    await vault.rescanRegion(region);
+    return send(await pool.getPoolSnapshot(region, { detail: 'full' }));
+  }
+  if (p === '/api/native/pool/checkin' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    const r = await pool.checkinAllAccounts(region, { accountIds: b.accountIds });
+    return send(r, r.ok === false && region !== 'cn' ? 400 : 200);
+  }
+  if (p === '/api/native/checkin' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    let accountId = b.accountId || '';
+    if (!accountId) {
+      const cred = await pool.resolveActiveCredential(region);
+      if (!cred.ok) return send({ ok: false, error: cred.error }, 400);
+      accountId = cred.accountId;
+    }
+    const row = await pool.checkinOne(region, accountId);
+    return send({ ok: row.status !== 'failed' && row.status !== 'unsupported', row });
+  }
+  if (p === '/api/native/pool/test' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    if (b.accountId) {
+      const row = await pool.testAccount(region, b.accountId, { modelId: b.modelId, inputTokens: b.inputTokens });
+      return send({ ok: true, region, rows: [row], modelId: row.result?.modelId || b.modelId || '' });
+    }
+    return send(await pool.testAllAccounts(region, { accountIds: b.accountIds, modelId: b.modelId, inputTokens: b.inputTokens }));
+  }
+  if (p === '/api/native/pool/remove' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    const r = vault.removeAccount(region, b.accountId);
+    if (!r.ok) return send(r, 400);
+    const prefs = pool.readPoolPrefs(region);
+    pool.writePoolPrefs(region, {
+      selectedAccountId: prefs.selectedAccountId === b.accountId ? '' : prefs.selectedAccountId,
+      memberAccountIds: prefs.memberAccountIds.filter((id) => id !== b.accountId),
+      orderAccountIds: prefs.orderAccountIds.filter((id) => id !== b.accountId),
+    });
+    return send({ ok: true, accountId: b.accountId });
+  }
+  if (p === '/api/native/pool/oauth/start' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    try {
+      return send(await vault.oauthStart(region));
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 502);
+    }
+  }
+  if (p === '/api/native/pool/oauth/poll' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    return send(await vault.oauthPoll(region, b.state));
+  }
+  if (p === '/api/native/pool/export' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    const accounts = vault.exportAccounts(region);
+    return send({ ok: true, region, count: accounts.length, accounts });
+  }
+  if (p === '/api/native/pool/import/preview' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    try {
+      return send({ ok: true, region, rows: vault.previewImport(b.data, region) });
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
+  }
+  if (p === '/api/native/pool/import' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const region = vault.normalizeRegion(b.region || 'cn');
+    try {
+      return send(vault.importAccounts(b.data, region, { indices: b.indices }));
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
   }
   if (p === '/api/native/all' && method === 'GET') {
     // 两个版本都查
@@ -525,11 +646,13 @@ server.listen(SERVER.port, SERVER.host, () => {
   log.info(`Ollama  : POST http://${SERVER.host}:${SERVER.port}/api/chat`);
   log.info(`管理台  : http://${SERVER.host}:${SERVER.port}/`);
   if (!auth.getAll().length) log.warn('尚未配置凭证：打开管理台粘贴 Cookie，或用抓包代理自动抓取');
+  if (pool.syncAutoCheckin()) log.info('国内版每日自动签到调度器已开启');
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     log.info('退出中…');
+    pool.stopAutoCheckin();
     Stats.save();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref();

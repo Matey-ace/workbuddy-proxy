@@ -241,13 +241,17 @@ const AUTH_BASENAMES = [
 ];
 
 function authDirs() {
+  if (process.env.WB_DISABLE_DESKTOP_SCAN === '1') return [];
   const rel = ['CodeBuddyExtension', 'Data', 'Public', 'auth'];
-  return [
+  const dirs = [
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, ...rel) : null,
+    process.env.APPDATA ? path.join(process.env.APPDATA, ...rel) : null,
     path.join(HOME, 'AppData', 'Local', ...rel),
     path.join(HOME, 'AppData', 'Roaming', ...rel),
     path.join(HOME, 'Library', 'Application Support', ...rel),
     path.join(HOME, '.config', ...rel),
-  ];
+  ].filter(Boolean);
+  return [...new Set(dirs)];
 }
 
 export function authFileCandidates(product) {
@@ -389,6 +393,196 @@ export async function resolveTokens(product = 'cn') {
   } catch (e) {
     return { ok: false, error: '解密失败: ' + e.message + '（keyId 或密钥不匹配）', exe, product };
   }
+}
+
+const LIVE_BASENAMES = new Set([
+  'workbuddy-desktop.info',
+  'workbuddy-desktop-ai.info',
+  '.workbuddy-auth.json',
+]);
+
+const keyCache = { cn: null, ai: null };
+
+export function isLiveAuthFile(filePath) {
+  return LIVE_BASENAMES.has(path.basename(String(filePath || '')));
+}
+
+export function workbuddyAccountId(identity = {}) {
+  const nonEmpty = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const raw = nonEmpty(identity.uin) || nonEmpty(identity.uid) || nonEmpty(identity.nickname) || nonEmpty(identity.accountName) || 'unknown';
+  return createHash('sha256').update(`workbuddy\0${raw}`, 'utf8').digest('hex').slice(0, 24);
+}
+
+function normalizeEpochMs(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return 0;
+  return v < 1e12 ? Math.round(v * 1000) : Math.round(v);
+}
+
+function hasEncryptedFields(doc) {
+  const auth = doc?.auth || doc || {};
+  const acc = doc?.account || {};
+  const fields = [
+    auth.accessToken,
+    auth.refreshToken,
+    auth.domain,
+    acc.uid,
+    acc.uin,
+    acc.nickname,
+    acc.displayName,
+    acc.enterpriseUserName,
+    acc.enterpriseId,
+  ];
+  return fields.some((v) => v && typeof v === 'object' && v.$wbEncrypted === 1);
+}
+
+function decryptMaybeWrapped(key, value) {
+  if (typeof value === 'string') return value.trim();
+  if (!value || typeof value !== 'object' || value.$wbEncrypted !== 1) return '';
+  if (!key) return '';
+  const env = parseWrapped(value);
+  if (!env || env.keyId !== deriveKeyId(key)) return '';
+  try {
+    return openField(key, env).trim();
+  } catch {
+    return '';
+  }
+}
+
+export function regionForDomain(domain) {
+  const d = String(domain || '').trim().toLowerCase();
+  if (d === 'workbuddy.ai' || d.endsWith('.workbuddy.ai') || d === 'codebuddy.ai' || d.endsWith('.codebuddy.ai')) return 'global';
+  return 'cn';
+}
+
+function parseAuthDocument(filePath, doc, { key, product, mtimeMs = 0 } = {}) {
+  const auth = doc?.auth || doc || {};
+  const acc = doc?.account || {};
+  const accessToken = decryptMaybeWrapped(key, auth.accessToken);
+  if (!accessToken) return null;
+
+  const rawDomain = decryptMaybeWrapped(key, auth.domain);
+  const inferredGlobal = path.basename(String(filePath || '')).includes('-ai');
+  const docRegion = rawDomain ? regionForDomain(rawDomain) : (inferredGlobal ? 'global' : 'cn');
+  const wantRegion = product === 'ai' ? 'global' : 'cn';
+  if (docRegion !== wantRegion) return null;
+  const domain = rawDomain || (wantRegion === 'global' ? 'www.workbuddy.ai' : 'www.workbuddy.cn');
+
+  const refreshToken = decryptMaybeWrapped(key, auth.refreshToken) || '';
+  const uid = decryptMaybeWrapped(key, acc.uid);
+  const uin = decryptMaybeWrapped(key, acc.uin);
+  const nickname = decryptMaybeWrapped(key, acc.nickname);
+  const displayName = decryptMaybeWrapped(key, acc.displayName);
+  const enterpriseUserName = decryptMaybeWrapped(key, acc.enterpriseUserName);
+  const enterpriseId = decryptMaybeWrapped(key, acc.enterpriseId);
+  const accountName = displayName || enterpriseUserName || nickname || '';
+  const accountId = workbuddyAccountId({ uin, uid, nickname: accountName });
+
+  return {
+    ok: true,
+    accountId,
+    region: wantRegion,
+    product,
+    accessToken,
+    refreshToken: refreshToken || null,
+    domain,
+    tokenType: auth.tokenType,
+    scope: auth.scope,
+    expiresAt: normalizeEpochMs(auth.expiresAt),
+    refreshExpiresAt: normalizeEpochMs(auth.refreshExpiresAt),
+    lastRefreshTime: normalizeEpochMs(auth.lastRefreshTime),
+    uid,
+    uin,
+    nickname,
+    displayName,
+    enterpriseUserName,
+    accountName,
+    enterpriseId,
+    enterprise: Boolean(enterpriseId),
+    isLive: isLiveAuthFile(filePath),
+    mtimeMs,
+    source: filePath,
+  };
+}
+
+function isBetterDesktopCandidate(next, prev) {
+  if (next.isLive !== prev.isLive) return next.isLive;
+  if (next.lastRefreshTime !== prev.lastRefreshTime) return next.lastRefreshTime > prev.lastRefreshTime;
+  if (next.expiresAt !== prev.expiresAt) return next.expiresAt > prev.expiresAt;
+  return (next.mtimeMs || 0) > (prev.mtimeMs || 0);
+}
+
+/**
+ * 扫描本机 WorkBuddy 桌面端所有 auth 文件（实时文件 + 时间戳备份，严格只读）。
+ * 按 accountId 去重：实时文件优先于备份，否则取 lastRefreshTime / expiresAt 更新者。
+ */
+export async function scanDesktopCredentials(product = 'cn', { forceKey = false } = {}) {
+  const candidates = authFileCandidates(product).filter((p) => {
+    try {
+      return fs.existsSync(p) && fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+  candidates.sort((a, b) => {
+    const la = isLiveAuthFile(a) ? 0 : 1;
+    const lb = isLiveAuthFile(b) ? 0 : 1;
+    if (la !== lb) return la - lb;
+    try {
+      return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+    } catch {
+      return 0;
+    }
+  });
+
+  const docs = [];
+  const errors = [];
+  let needsKey = false;
+  for (const p of candidates) {
+    try {
+      const stat = fs.statSync(p);
+      const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const auth = doc?.auth || doc;
+      if (!auth || (typeof auth.accessToken !== 'string' && !auth.accessToken?.$wbEncrypted)) continue;
+      if (hasEncryptedFields(doc)) needsKey = true;
+      docs.push({ path: p, doc, mtimeMs: stat.mtimeMs });
+    } catch (e) {
+      errors.push(`${path.basename(p)}: ${e.message}`);
+    }
+  }
+
+  let key = forceKey ? null : keyCache[product];
+  let exe = null;
+  if (needsKey && !key) {
+    exe = findExe(product, { refresh: forceKey });
+    const kr = await fetchAtRestKey(exe);
+    if (kr.ok) {
+      key = kr.key;
+      keyCache[product] = key;
+    } else {
+      errors.push(kr.error);
+    }
+  }
+
+  const byId = new Map();
+  let liveAccountId = '';
+  for (const item of docs) {
+    const parsed = parseAuthDocument(item.path, item.doc, { key, product, mtimeMs: item.mtimeMs });
+    if (!parsed) continue;
+    if (parsed.isLive && !liveAccountId) liveAccountId = parsed.accountId;
+    const prev = byId.get(parsed.accountId);
+    if (!prev || isBetterDesktopCandidate(parsed, prev)) {
+      byId.set(parsed.accountId, { ...parsed, exe: exe || prev?.exe || undefined });
+    }
+  }
+
+  return {
+    ok: byId.size > 0,
+    product,
+    region: product === 'ai' ? 'global' : 'cn',
+    credentials: [...byId.values()],
+    liveAccountId,
+    errors,
+  };
 }
 
 // 两个版本都试，返回各自状态

@@ -68,11 +68,15 @@ async function nativeOllamaChat(req, res, body, { limiter, logId }) {
   const ac = new AbortController();
   res.on('close', () => ac.abort());
 
+  let accountLabel = 'native';
+
   try {
     const up = await wb.chatCompletions({ model, messages, stream: true }, { signal: ac.signal, region: pickRegion() });
+    if (up?.wbAccountName) accountLabel = `native:${up.wbAccountName}`;
     if (!up.ok) {
       const t = await up.text().catch(() => '');
-      if (logId) reqlog.finish(logId, { status: 'error', error: `上游 ${up.status}: ${t.slice(0, 200)}` });
+      Stats.record({ ok: false, model, account: accountLabel, error: `upstream ${up.status}` });
+      if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: `上游 ${up.status}: ${t.slice(0, 200)}` });
       return json(res, up.status === 401 ? 401 : 502, { error: `上游 ${up.status}: ${t.slice(0, 200)}` });
     }
     if (stream) {
@@ -114,16 +118,16 @@ async function nativeOllamaChat(req, res, body, { limiter, logId }) {
     } else {
       json(res, 200, { ...fin, message: { role: 'assistant', content: text } });
     }
-    Stats.record({ ok: true, model, prompt: 0, completion: Math.ceil(text.length / 3), stream, account: 'native' });
-    if (logId) reqlog.finish(logId, { output: text, tokens: { completion: Math.ceil(text.length / 3) } });
+    Stats.record({ ok: true, model, prompt: 0, completion: Math.ceil(text.length / 3), stream, account: accountLabel });
+    if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: Math.ceil(text.length / 3) } });
   } catch (e) {
     if (e.name === 'AbortError') {
-      if (logId) reqlog.finish(logId, { status: 'aborted' });
+      if (logId) reqlog.finish(logId, { status: 'aborted', account: accountLabel });
       return;
     }
     log.error('native ollama 失败：', e.message);
-    Stats.record({ ok: false, model, account: 'native', error: e.message });
-    if (logId) reqlog.finish(logId, { status: 'error', error: e.message });
+    Stats.record({ ok: false, model, account: accountLabel, error: e.message });
+    if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: e.message });
     if (stream && res.headersSent) {
       try {
         res.write(JSON.stringify({ error: e.message, done: true }) + '\n');

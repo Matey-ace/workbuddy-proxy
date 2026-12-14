@@ -105,3 +105,10 @@ try {
 }
 
 console.log(pass + ' 个解析器用例通过');
+
+console.log('[3] 账号池与自动签到自测');
+const { execFileSync } = await import('node:child_process');
+const pathMod = await import('node:path');
+const { fileURLToPath } = await import('node:url');
+const __dir = pathMod.dirname(fileURLToPath(import.meta.url));
+execFileSync(process.execPath, [pathMod.join(__dir, 'pool.test.js')], { stdio: 'inherit' });

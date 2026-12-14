@@ -30,8 +30,10 @@ WorkBuddy Proxy 是 Node.js ESM 本地服务，版本声明为 `1.0.0`。通过�
 | `src/openai.js` | OpenAI 响应、SSE 和工具调用适配 |
 | `src/anthropic.js` | Anthropic Messages 转换 |
 | `src/ollama.js` | Ollama Chat / Generate / Tags / Version |
-| `src/workbuddy.js` | 原生聊天、区域、请求头、令牌刷新、模型和额度 |
-| `src/creddecrypt.js` | 认证文件查找、字段解密、令牌解析 |
+| `src/workbuddy.js` | 原生聊天、多账号池故障切换、区域/请求头、刷新令牌、精准积分、签到与目录 |
+| `src/creddecrypt.js` | 认证文件查找、实时与备份多账号扫描、字段解密、accountId 派生 |
+| `src/vault.js` | 分区（`cn`/`global`）本地账号保险箱、OAuth 网页登录、DSH 兼容导入导出 |
+| `src/pool.js` | 账号池排序（临期优先/手工顺序/余额）、冷却隔离、批量测活与跨日自动签到调度器 |
 | `src/localdiscover.js` | 安装目录、账号摘要、版本及网关发现 |
 | `src/upstream.js` | 网页请求、字段提取、会话映射、工具提示注入 |
 | `src/auth.js` | 登录态、账号池、权重与失效处理 |
@@ -80,7 +82,15 @@ WorkBuddy Proxy 是 Node.js ESM 本地服务，版本声明为 `1.0.0`。通过�
 | `GET /api/status` | 运行摘要，含本机配置摘要与 API Key |
 | `GET/POST /api/config` | 查看 / 保存配置 |
 | `POST /api/credentials`、`/api/accounts` | 保存单账号 / 账号池 |
-| `GET /api/native/status?region=cn` | 原生登录状态 |
+| `GET /api/native/status?region=cn` | 原生登录状态（含当前活动账号与账号池摘要） |
+| `GET /api/native/pool?region=cn&detail=fast\|full` | 账号池快照（成员列表、余额、临期积分、探针状态、今日签到与自动签到汇总） |
+| `POST /api/native/pool/config` | 保存账号池与自动签到偏好配置 |
+| `POST /api/native/pool/rescan` | 清空移除忽略列表并重扫本机桌面端多账号 |
+| `POST /api/native/pool/checkin` / `POST /api/native/checkin` | 国内版批量 / 单账号幂等每日签到 |
+| `POST /api/native/pool/test` | 单号 / 批量串行测活 |
+| `POST /api/native/pool/remove` | 从本地保险箱移除账号并记入忽略列表 |
+| `POST /api/native/pool/oauth/start`、`/oauth/poll` | 网页/扫码 OAuth 添加账号与轮询回调 |
+| `POST /api/native/pool/export`、`/import/preview`、`/import` | 账号 JSON 导出、脱敏预览与按区校验导入 |
 | `GET /api/native/catalog?region=ai` | 模型、倍率、促销、余额聚合 |
 | `GET /api/native/models`、`/api/native/balance` | 分开查询目录 / 余额 |
 | `POST /api/native/refresh` | 刷新指定区域令牌 |

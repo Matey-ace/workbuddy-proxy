@@ -101,14 +101,16 @@ async function nativeChat(req, res, body, { limiter, stream, region, logId }) {
   const created = Math.floor(Date.now() / 1000);
   let accText = ''; // 累积输出，用于日志
   let firstTokenAt = null;
+  let accountLabel = 'native';
 
   try {
     const up = await wb.chatCompletions(payload, { signal: ac.signal, region });
+    if (up?.wbAccountName) accountLabel = `native:${up.wbAccountName}`;
     if (!up.ok) {
       const txt = await up.text().catch(() => '');
       log.error(`WorkBuddy 上游 ${up.status}: ${txt.slice(0, 300)}`);
-      Stats.record({ ok: false, model, account: 'native', error: `upstream ${up.status}` });
-      if (logId) reqlog.finish(logId, { status: 'error', error: `上游 ${up.status}: ${txt.slice(0, 300)}` });
+      Stats.record({ ok: false, model, account: accountLabel, error: `upstream ${up.status}` });
+      if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: `上游 ${up.status}: ${txt.slice(0, 300)}` });
       return json(res, up.status === 401 ? 401 : 502, {
         error: { message: `WorkBuddy 上游返回 ${up.status}`, type: 'upstream_error', detail: txt.slice(0, 500) },
       });
@@ -158,8 +160,8 @@ async function nativeChat(req, res, body, { limiter, stream, region, logId }) {
       }
       res.write('data: [DONE]\n\n');
       res.end();
-      Stats.record({ ok: true, model, prompt, completion: Math.ceil(completion / 6), stream: true, account: 'native' });
-      if (logId) reqlog.finish(logId, { output: accText, tokens: { prompt, completion: Math.ceil(completion / 6) } });
+      Stats.record({ ok: true, model, prompt, completion: Math.ceil(completion / 6), stream: true, account: accountLabel });
+      if (logId) reqlog.finish(logId, { account: accountLabel, output: accText, tokens: { prompt, completion: Math.ceil(completion / 6) } });
       return;
     }
 
@@ -202,16 +204,16 @@ async function nativeChat(req, res, body, { limiter, stream, region, logId }) {
       usage: usage || { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion },
       system_fingerprint: 'workbuddy-native',
     });
-    Stats.record({ ok: true, model, prompt, completion, stream: false, account: 'native', tools: toolCalls.length });
-    if (logId) reqlog.finish(logId, { output: content, reasoning, toolCalls: toolCalls.length ? toolCalls : undefined, tokens: { prompt, completion } });
+    Stats.record({ ok: true, model, prompt, completion, stream: false, account: accountLabel, tools: toolCalls.length });
+    if (logId) reqlog.finish(logId, { account: accountLabel, output: content, reasoning, toolCalls: toolCalls.length ? toolCalls : undefined, tokens: { prompt, completion } });
   } catch (e) {
     if (e.name === 'AbortError') {
-      if (logId) reqlog.finish(logId, { status: 'aborted', output: accText });
+      if (logId) reqlog.finish(logId, { status: 'aborted', account: accountLabel, output: accText });
       return;
     }
     log.error('原生转发失败：', e.message);
-    Stats.record({ ok: false, model, account: 'native', error: e.message });
-    if (logId) reqlog.finish(logId, { status: 'error', error: e.message, output: accText });
+    Stats.record({ ok: false, model, account: accountLabel, error: e.message });
+    if (logId) reqlog.finish(logId, { status: 'error', account: accountLabel, error: e.message, output: accText });
     if (!res.headersSent) {
       json(res, e.status || 502, { error: { message: e.message, type: e.auth ? 'authentication_error' : 'upstream_error' } });
     } else {

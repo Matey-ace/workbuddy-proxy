@@ -115,7 +115,17 @@
   input::placeholder,textarea::placeholder{color:#8d97a5}
   input:hover,textarea:hover,select:hover{border-color:#c2cad6}
   input:focus,textarea:focus,select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(61,104,174,.12)}
+  input[type="checkbox"]{width:auto;padding:0;margin:0;accent-color:var(--acc);cursor:pointer;box-shadow:none}
   .inline-select{width:auto;min-width:96px;padding:5px 10px;font-size:11.5px}
+  .pool-bar{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;padding:12px 14px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);margin-bottom:14px}
+  .chk-label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:12.5px;color:var(--txt)}
+  .pill{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;line-height:1.6;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--txt-2);margin-right:4px}
+  .pill.ok{color:var(--ok);background:var(--ok-soft);border-color:#cfe3d6}
+  .pill.warn{color:var(--warn);background:var(--warn-soft);border-color:#ecdfba}
+  .pill.err{color:var(--err);background:var(--err-soft);border-color:#f0d3d0}
+  .pill.acc{color:var(--acc);background:var(--acc-soft);border-color:var(--acc-line)}
+  .subbox{margin-top:14px;padding:14px 16px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm)}
+  .mini-btn{margin:0 4px 0 0;padding:3px 8px;font-size:11px}
 
   button{background:var(--acc);color:#fff;border:1px solid var(--acc);border-radius:var(--r-sm);padding:7px 14px;font:500 12.5px/1.5 var(--sans);cursor:pointer;margin:0;white-space:nowrap;transition:background .15s,border-color .15s,box-shadow .15s,transform .15s}
   button:hover{background:var(--acc-hover);border-color:var(--acc-hover);transform:translateY(-1px);box-shadow:0 3px 10px rgba(45,76,130,.15)}
@@ -230,6 +240,7 @@
   </div>
   <div class="nav-group">
     <div class="nav-label">监控</div>
+    <a class="nav-link" href="#poolBox">账号池与签到</a>
     <a class="nav-link" href="#catalogBox">模型目录</a>
     <a class="nav-link" href="#reqBox">调用记录</a>
     <a class="nav-link" href="#nativeBox">原生直连</a>
@@ -272,6 +283,104 @@
   </div>
 
   <div class="grid" id="cards"></div>
+
+  <section id="poolBox">
+    <div class="sec-head">
+      <span class="sec-tag step">POOL</span>
+      <div><h2>账号池与每日自动签到</h2><p class="sec-desc">多账号本地保险箱（桌面实时/备份只读扫描 + 网页登录 + 导入导出），支持按临期积分排序、自动故障切换与每天自动签到。</p></div>
+      <div class="sec-ctrl" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="tag" id="poolSummaryTag">加载中…</span>
+        <span class="tag hidden" id="autoCheckinBadge">-</span>
+        <select id="poolRegion" class="inline-select"><option value="cn">国内版</option><option value="ai">国际版</option></select>
+      </div>
+    </div>
+
+    <div class="pool-bar">
+      <label class="chk-label"><input type="checkbox" id="poolEnabled" /> 启用账号池（按临期 / 顺序 / 余额自动排序与故障换号）</label>
+      <label class="chk-label" id="poolAutoCheckinWrap"><input type="checkbox" id="poolAutoCheckin" /> <span>每天自动签到（仅国内版，跨日自动重试与补签）</span></label>
+    </div>
+
+    <div class="row" style="margin-bottom:12px">
+      <div>
+        <label>未启用池时的单号选择（手动指定 / 跟随桌面实时）</label>
+        <select id="poolSelectedAcc"><option value="">跟随桌面端当前登录</option></select>
+      </div>
+      <div>
+        <label>测活目标模型（未选则自动挑免费 x0.00 模型）</label>
+        <select id="poolTargetModel"><option value="">自动选择免费模型</option></select>
+      </div>
+      <div>
+        <label>单号测活模拟输入规模</label>
+        <select id="poolProbeTokens">
+          <option value="10000">10k tokens</option>
+          <option value="20000">20k tokens</option>
+          <option value="25000" selected>25k tokens (默认)</option>
+          <option value="30000">30k tokens</option>
+          <option value="50000">50k tokens</option>
+          <option value="100000">100k tokens</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="actions" style="margin-top:8px">
+      <button id="btnPoolSave">保存池设置</button>
+      <button class="ghost" id="btnPoolRefresh">刷新余额与状态</button>
+      <button class="ghost" id="btnPoolRescan">重新检测本地账号</button>
+      <button class="ghost" id="btnPoolSelectAll">全选入池</button>
+      <button class="ghost" id="btnPoolCheckin">一键签到勾选账号</button>
+      <button class="ghost" id="btnPoolTestAll">一键测试勾选账号</button>
+      <button class="ghost" id="btnPoolOAuth">网页/扫码添加账号</button>
+      <button class="ghost" id="btnPoolTransfer">导入 / 导出</button>
+    </div>
+
+    <div class="table-wrap"><table id="poolTable">
+      <thead>
+        <tr>
+          <th style="width:52px">入池</th>
+          <th style="width:72px">顺序</th>
+          <th>账号</th>
+          <th>剩余积分（含3天临期）</th>
+          <th>今日签到</th>
+          <th>可用性 / 最近测试</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody><tr><td colspan="7" style="color:var(--dim)">加载中…</td></tr></tbody>
+    </table></div>
+
+    <div id="poolOAuthBox" class="subbox hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <b>网页 / 扫码添加账号</b>
+        <button class="ghost mini-btn" id="btnPoolOAuthClose" type="button">关闭</button>
+      </div>
+      <div class="meta-line" id="poolOAuthStatus" style="margin:8px 0">点击链接完成登录后会自动入库：</div>
+      <div class="copybox">
+        <code id="poolOAuthUrl"></code>
+        <a id="poolOAuthLink" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none"><button type="button">打开登录页</button></a>
+        <button class="ghost" type="button" onclick="cp('poolOAuthUrl')">复制链接</button>
+      </div>
+    </div>
+
+    <div id="poolTransferBox" class="subbox hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <b>导入 / 导出账号凭据（DSH 兼容 JSON）</b>
+        <button class="ghost mini-btn" id="btnPoolTransferClose" type="button">关闭</button>
+      </div>
+      <div class="actions" style="margin:0 0 12px">
+        <button class="ghost" id="btnPoolExport" type="button">导出当前区域 JSON</button>
+        <input type="file" id="poolImportFile" accept=".json,application/json" style="width:auto;padding:4px 8px" />
+      </div>
+      <label>导入 JSON 文本（支持粘贴导出的 JSON 数组或选择文件）</label>
+      <textarea id="poolImportText" placeholder='[{"access_token":"...","domain":"www.workbuddy.cn","uid":"..."}]'></textarea>
+      <div class="actions" style="margin-top:8px">
+        <button class="ghost" id="btnPoolImportPreview" type="button">脱敏预览</button>
+        <button id="btnPoolImportConfirm" type="button">确认导入当前区域</button>
+      </div>
+      <div id="poolImportPreviewBody" style="margin-top:10px"></div>
+    </div>
+
+    <div id="poolResultBox" class="subbox hidden"></div>
+  </section>
 
   <section id="catalogBox">
     <div class="sec-head">
@@ -718,20 +827,389 @@ async function doNative(){
   const r = await api('/api/native/status?region=' + region);
   if (!r || r.ok === undefined){ b.innerHTML = '<span class="err">检测失败</span>'; return; }
   if (!r.ok){
-    b.innerHTML = `<div class="err">未就绪：${r.error||'未知原因'}</div>
-      <div style="margin-top:6px;color:var(--dim)">确认 ${region==='ai'?'WorkBuddy AI':'WorkBuddy'} 已安装并登录。</div>`;
+    b.innerHTML = `<div class="err">未就绪：${esc(r.error||'未知原因')}</div>
+      <div style="margin-top:6px;color:var(--dim)">确认 ${region==='ai'?'WorkBuddy AI':'WorkBuddy'} 已安装并登录，或在上方「账号池与签到」添加账号。</div>`;
     return;
   }
   const days = r.expiresInSec == null ? '-' : Math.floor(r.expiresInSec/86400);
+  const acc = r.activeAccount;
+  const poolTxt = r.pool?.enabled ? `已启用（${r.pool.memberCount||0} 个入池）` : '未启用（单号直连）';
   b.innerHTML = `
     <div class="kv"><span>状态</span><b class="ok">✓ 已连通</b></div>
     <div class="kv"><span>版本</span><b>${region==='ai'?'国际版 workbuddy.ai':'国内版 workbuddy.cn'}</b></div>
-    <div class="kv"><span>接口</span><b class="mono" style="font-size:12px">${r.endpoint}</b></div>
-    <div class="kv"><span>账号 UID</span><b class="mono" style="font-size:11px">${r.uid||'-'}</b></div>
+    <div class="kv"><span>当前账号</span><b>${acc? esc(acc.name||acc.id.slice(0,8)) + (acc.enterprise?' (企业版)':'') : '-'}</b></div>
+    <div class="kv"><span>账号池</span><b>${poolTxt}</b></div>
+    <div class="kv"><span>接口</span><b class="mono" style="font-size:12px">${esc(r.endpoint)}</b></div>
+    <div class="kv"><span>账号 UID</span><b class="mono" style="font-size:11px">${esc(r.uid||'-')}</b></div>
     <div class="kv"><span>Token</span><b>${r.tokenLen}B · 剩余 ${days} 天 · 刷新令牌${r.hasRefresh?'有':'无'}</b></div>
     <div class="kv"><span>模型数</span><b>${(r.models||[]).length}</b></div>
-    <div class="kv"><span>凭据来源</span><b class="mono" style="font-size:11px">${r.source||'-'}</b></div>`;
+    <div class="kv"><span>凭据来源</span><b class="mono" style="font-size:11px">${esc(r.source||'-')}</b></div>`;
 }
+
+function esc(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+// ---------------- 账号池与每日自动签到 ----------------
+let poolSnap = null;
+let poolOrderDraft = [];
+let oauthPollTimer = null;
+
+function curPoolRegion(){ return $('#poolRegion').value === 'ai' ? 'ai' : 'cn'; }
+
+function fmtCredits(cr){
+  if (!cr) return '<span style="color:var(--dim)">未读取</span>';
+  if (cr.ok === false) return `<span class="err" title="${esc(cr.error||'')}">读取失败</span>`;
+  let html = `<b>${Number(cr.total||0)}</b>`;
+  if (cr.enterprise) html += ' <span class="pill">企业</span>';
+  if ((cr.expiringSoon||0) > 0){
+    const expStr = cr.nearestExpiryMs ? new Date(cr.nearestExpiryMs).toLocaleDateString() : '3天内';
+    html += `<br><span class="warn" style="font-size:11px">临期 ${cr.expiringSoon}（${expStr}）</span>`;
+  }
+  return html;
+}
+
+function fmtCheckin(m, isCn){
+  if (!isCn) return '<span style="color:var(--dim)">仅国内版</span>';
+  if (m.enterprise) return '<span class="pill">企业跳过</span>';
+  const c = m.checkinToday;
+  if (!c) return '<span style="color:var(--dim)">未签</span>';
+  if (c.status === 'claimed') return `<span class="ok">已签 (+${c.credit||0})</span>` + (c.streakDays ? `<br><span style="font-size:11px;color:var(--dim)">连续 ${c.streakDays} 天</span>` : '');
+  if (c.status === 'already') return `<span class="ok">今日已签</span>` + (c.streakDays ? `<br><span style="font-size:11px;color:var(--dim)">连续 ${c.streakDays} 天</span>` : '');
+  if (c.status === 'skipped') return '<span class="pill">企业跳过</span>';
+  return `<span class="err">${esc(c.status||'-')}</span>`;
+}
+
+function fmtProbeStatus(m){
+  const ex = m.exclusion;
+  if (!ex){
+    if (m.probe?.outcome === 'ok'){
+      const t = m.probe.atMs ? new Date(m.probe.atMs).toLocaleTimeString() : '';
+      return `<span class="ok">✓ 正常</span><br><span style="font-size:11px;color:var(--dim)">${esc(m.probe.modelId||'')} ${t}</span>`;
+    }
+    return '<span class="ok">可用</span>';
+  }
+  const map = {
+    'out-of-credit': '积分耗尽',
+    'credential-rejected': '凭据失效',
+    'account-restricted': '账号受限',
+    'rate-limited': '限流冷却',
+    'model-busy': '模型繁忙',
+    'unavailable': '暂不可用',
+    'not-found': '模型未找到',
+  };
+  const label = map[ex.reason] || ex.reason;
+  let until = '';
+  if (ex.recoversAtMs){
+    const mins = Math.max(1, Math.ceil((ex.recoversAtMs - Date.now()) / 60000));
+    until = `（约 ${mins} 分钟后重试）`;
+  } else if (ex.nextCycleAtMs){
+    until = `（下周期 ${new Date(ex.nextCycleAtMs).toLocaleDateString()}）`;
+  }
+  return `<span class="err">隔离：${esc(label)}</span>${until ? `<br><span style="font-size:11px;color:var(--dim)">${esc(until)}</span>` : ''}${m.probe?.message ? `<br><span style="font-size:11px;color:var(--dim)" title="${esc(m.probe.message)}">${esc(m.probe.message.slice(0,42))}</span>` : ''}`;
+}
+
+function renderPoolSnapshot(r){
+  poolSnap = r;
+  const prefs = r.prefs || {};
+  const isCn = r.region === 'cn';
+  const allRows = [...(r.ranked || []), ...(r.others || [])];
+  poolOrderDraft = (prefs.orderAccountIds?.length ? prefs.orderAccountIds : allRows.map(x => x.id)).filter(id => allRows.some(x => x.id === id));
+  for (const x of allRows) if (!poolOrderDraft.includes(x.id)) poolOrderDraft.push(x.id);
+
+  $('#poolEnabled').checked = prefs.enabled === true;
+  $('#poolAutoCheckin').checked = isCn && prefs.autoCheckin === true;
+  $('#poolAutoCheckin').disabled = !isCn;
+  $('#poolAutoCheckinWrap').style.opacity = isCn ? '1' : '0.5';
+  $('#btnPoolCheckin').disabled = !isCn;
+  $('#poolProbeTokens').value = String(prefs.probeInputTokens || 25000);
+
+  const sel = $('#poolSelectedAcc');
+  sel.innerHTML = '<option value="">跟随桌面端当前登录</option>' + allRows.map(m =>
+    `<option value="${esc(m.id)}">${esc(m.name)}${m.enterprise?' [企业]':''}${m.isLive?' (桌面实时)':''}</option>`
+  ).join('');
+  sel.value = prefs.selectedAccountId || '';
+  sel.disabled = prefs.enabled === true;
+
+  const modSel = $('#poolTargetModel');
+  const autoFreeLabel = r.resolvedTargetModel?.auto && r.resolvedTargetModel?.free
+    ? `自动免费模型（当前：${r.resolvedTargetModel.modelId}）`
+    : '自动选择免费模型';
+  modSel.innerHTML = `<option value="">${esc(autoFreeLabel)}</option>` + (r.catalogModels||[]).map(m =>
+    `<option value="${esc(m.id)}">${esc(m.id)}${m.credits ? ' ('+esc(m.credits)+')' : ''}</option>`
+  ).join('');
+  if (prefs.targetModelId && !(r.catalogModels||[]).some(m => m.id === prefs.targetModelId)){
+    modSel.insertAdjacentHTML('beforeend', `<option value="${esc(prefs.targetModelId)}">${esc(prefs.targetModelId)} (已离线)</option>`);
+  }
+  modSel.value = prefs.targetModelId || '';
+
+  $('#poolSummaryTag').textContent = `${r.totalAccounts||0} 账号 · ${(r.ranked||[]).length} 入池（${r.usableMemberCount||0} 可用）`;
+  $('#poolSummaryTag').className = 'tag ' + ((r.totalAccounts||0) > 0 ? 'ok' : 'warn');
+
+  const badge = $('#autoCheckinBadge');
+  if (isCn && prefs.autoCheckin){
+    const ac = r.autoCheckinToday;
+    badge.classList.remove('hidden');
+    if (!ac){
+      badge.textContent = '自动签到：等待执行';
+      badge.className = 'tag';
+    } else if (ac.lastError){
+      badge.textContent = `自动签到：${ac.done}/${ac.total}（有异常）`;
+      badge.className = 'tag warn';
+      badge.title = ac.lastError;
+    } else {
+      badge.textContent = `今日自动签到：${ac.done}/${ac.total}`;
+      badge.className = 'tag ok';
+    }
+  } else {
+    badge.classList.add('hidden');
+  }
+
+  const tb = document.querySelector('#poolTable tbody');
+  if (!allRows.length){
+    tb.innerHTML = '<tr><td colspan="7" style="color:var(--dim)">暂未检测到账号。请点击「重新检测本地账号」「网页/扫码添加账号」或「导入 / 导出」。</td></tr>';
+    return;
+  }
+
+  tb.innerHTML = allRows.map(m => {
+    const isAct = r.activeAccountId === m.id;
+    const tags = [
+      isAct ? '<span class="pill acc">当前使用</span>' : '',
+      m.isLive ? '<span class="pill ok">桌面实时</span>' : '',
+      m.enterprise ? '<span class="pill">企业</span>' : '',
+      `<span class="pill">${esc(m.source||'vault')}</span>`,
+    ].filter(Boolean).join('');
+    const days = m.expiresAt ? Math.max(0, Math.floor((m.expiresAt - Date.now()) / 86400000)) + '天' : '-';
+    return `
+      <tr data-acc-id="${esc(m.id)}">
+        <td><input type="checkbox" class="pool-member-chk" data-acc-id="${esc(m.id)}" ${m.inPool ? 'checked' : ''} /></td>
+        <td>
+          <button class="ghost mini-btn" type="button" onclick="poolMove('${esc(m.id)}',-1)" title="上移">↑</button>
+          <button class="ghost mini-btn" type="button" onclick="poolMove('${esc(m.id)}',1)" title="下移">↓</button>
+        </td>
+        <td>
+          <div><b>${esc(m.name||m.id.slice(0,8))}</b> ${tags}</div>
+          <div class="mono" style="font-size:11px;color:var(--dim)">ID ${esc(m.id.slice(0,10))}… · 令牌 ${days}${m.hasRefresh?' · 可续期':''}</div>
+        </td>
+        <td>${fmtCredits(m.credits)}</td>
+        <td>${fmtCheckin(m, isCn)}</td>
+        <td>${fmtProbeStatus(m)}</td>
+        <td>
+          ${isCn && !m.enterprise ? `<button class="ghost mini-btn" type="button" onclick="poolCheckinOne('${esc(m.id)}')">签到</button>` : ''}
+          <button class="ghost mini-btn" type="button" onclick="poolTestOne('${esc(m.id)}')">测活</button>
+          <button class="ghost mini-btn" type="button" onclick="poolRemoveOne('${esc(m.id)}')" style="color:var(--err)">移除</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function loadPool(detail = 'fast'){
+  const r = await api(`/api/native/pool?region=${curPoolRegion()}&detail=${detail}`);
+  if (!r || !r.ok){
+    const tb = document.querySelector('#poolTable tbody');
+    tb.innerHTML = `<tr><td colspan="7" class="err">加载失败：${esc(r?.error||'请检查服务端状态或登录口令')}</td></tr>`;
+    return;
+  }
+  renderPoolSnapshot(r);
+}
+
+function collectMemberIds(){
+  return Array.from(document.querySelectorAll('.pool-member-chk:checked')).map(el => el.dataset.accId).filter(Boolean);
+}
+
+async function savePoolConfig(extra = {}){
+  const body = {
+    region: curPoolRegion(),
+    enabled: $('#poolEnabled').checked,
+    autoCheckin: curPoolRegion() === 'cn' ? $('#poolAutoCheckin').checked : false,
+    selectedAccountId: $('#poolSelectedAcc').value,
+    targetModelId: $('#poolTargetModel').value,
+    probeInputTokens: Number($('#poolProbeTokens').value) || 25000,
+    memberAccountIds: collectMemberIds(),
+    orderAccountIds: poolOrderDraft,
+    ...extra,
+  };
+  const r = await api('/api/native/pool/config', { method:'POST', body: JSON.stringify(body) });
+  if (r && r.ok){
+    renderPoolSnapshot(r);
+    toast('账号池设置已保存');
+    doNative();
+  } else {
+    toast('保存失败：' + (r?.error||''));
+  }
+}
+
+window.poolMove = async (id, delta) => {
+  const idx = poolOrderDraft.indexOf(id);
+  if (idx < 0) return;
+  const target = idx + delta;
+  if (target < 0 || target >= poolOrderDraft.length) return;
+  const next = [...poolOrderDraft];
+  const [it] = next.splice(idx, 1);
+  next.splice(target, 0, it);
+  poolOrderDraft = next;
+  await savePoolConfig({ orderAccountIds: next });
+};
+
+window.poolCheckinOne = async (accountId) => {
+  toast('正在签到…');
+  const r = await api('/api/native/checkin', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), accountId }) });
+  const row = r?.row || {};
+  const msg = row.status === 'claimed' ? `签到成功 +${row.credit||0}（连续 ${row.streakDays||0} 天）`
+            : row.status === 'already' ? `今日已签到（连续 ${row.streakDays||0} 天）`
+            : row.status === 'skipped' ? '企业账号跳过'
+            : '签到失败：' + (row.message || r?.error || '');
+  toast(msg);
+  loadPool('full');
+};
+
+window.poolTestOne = async (accountId) => {
+  toast('正在发送单号测活请求…');
+  const r = await api('/api/native/pool/test', {
+    method:'POST',
+    body: JSON.stringify({
+      region: curPoolRegion(),
+      accountId,
+      modelId: $('#poolTargetModel').value || undefined,
+      inputTokens: Number($('#poolProbeTokens').value) || 25000,
+    }),
+  });
+  const row = r?.rows?.[0];
+  const res = row?.result || {};
+  toast(res.outcome === 'ok' ? `✓ 测活通过 (${res.modelId}, ${res.elapsedMs||0}ms)` : `✗ ${res.outcome||'失败'}: ${res.message||''}`);
+  loadPool('fast');
+};
+
+window.poolRemoveOne = async (accountId) => {
+  const r = await api('/api/native/pool/remove', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), accountId }) });
+  if (r?.ok){
+    toast('已从本地保险箱移除');
+    loadPool('fast');
+  } else {
+    toast('移除失败：' + (r?.error||''));
+  }
+};
+
+function showPoolResult(title, html){
+  const box = $('#poolResultBox');
+  box.classList.remove('hidden');
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>${esc(title)}</b><button class="ghost mini-btn" type="button" onclick="document.getElementById('poolResultBox').classList.add('hidden')">关闭</button></div>${html}`;
+}
+
+$('#poolRegion').onchange = () => { loadPool('fast'); };
+$('#poolEnabled').onchange = () => { savePoolConfig(); };
+$('#poolAutoCheckin').onchange = () => { savePoolConfig(); };
+$('#btnPoolSave').onclick = () => savePoolConfig();
+$('#btnPoolRefresh').onclick = async () => { toast('正在刷新余额…'); await loadPool('full'); toast('已刷新'); };
+$('#btnPoolRescan').onclick = async () => {
+  toast('正在清空忽略列表并重扫桌面端…');
+  const r = await api('/api/native/pool/rescan', { method:'POST', body: JSON.stringify({ region: curPoolRegion() }) });
+  if (r?.ok){ renderPoolSnapshot(r); toast(`重扫完成：共 ${r.totalAccounts||0} 个账号`); }
+};
+$('#btnPoolSelectAll').onclick = () => {
+  document.querySelectorAll('.pool-member-chk').forEach(ch => { ch.checked = true; });
+  savePoolConfig();
+};
+$('#btnPoolCheckin').onclick = async () => {
+  const ids = collectMemberIds();
+  if (!ids.length){ toast('请先勾选要签到的账号'); return; }
+  toast(`正在为 ${ids.length} 个账号签到…`);
+  const r = await api('/api/native/pool/checkin', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), accountIds: ids }) });
+  if (!r?.ok){ toast('签到失败：' + (r?.error||'')); return; }
+  const lines = (r.rows||[]).map(x =>
+    `<div>• <b>${esc(x.accountName||x.accountId)}</b>: ${x.status==='claimed'?`<span class="ok">新签 +${x.credit||0}</span>`:x.status==='already'?'<span class="ok">已签</span>':x.status==='skipped'?'<span>企业跳过</span>':`<span class="err">${esc(x.message||'失败')}</span>`}</div>`
+  ).join('');
+  showPoolResult(`批量签到完成（新签 ${r.summary?.claimed||0} / 已签 ${r.summary?.already||0} / 失败 ${r.summary?.failed||0}）`, lines);
+  loadPool('full');
+};
+$('#btnPoolTestAll').onclick = async () => {
+  const ids = collectMemberIds();
+  if (!ids.length){ toast('请先勾选要测活的账号'); return; }
+  toast(`正在串行测活 ${ids.length} 个账号…`);
+  const r = await api('/api/native/pool/test', {
+    method:'POST',
+    body: JSON.stringify({
+      region: curPoolRegion(),
+      accountIds: ids,
+      modelId: $('#poolTargetModel').value || undefined,
+      inputTokens: Number($('#poolProbeTokens').value) || 25000,
+    }),
+  });
+  if (!r?.ok){ toast('测试失败：' + (r?.error||'')); return; }
+  const lines = (r.rows||[]).map(x => {
+    const res = x.result || {};
+    return `<div>• <b>${esc(x.accountName||x.accountId)}</b>: ${res.outcome==='ok'?`<span class="ok">✓ 正常 (${res.elapsedMs||0}ms)</span>`:`<span class="err">✗ ${esc(res.outcome)} ${esc(res.message||'')}</span>`}</div>`;
+  }).join('');
+  showPoolResult(`批量测活完成（模型 ${r.modelId||'-'} · 通过 ${r.okCount||0}/${r.total||0}）`, lines);
+  loadPool('fast');
+};
+
+function stopOAuthPolling(){
+  if (oauthPollTimer){ clearInterval(oauthPollTimer); oauthPollTimer = null; }
+}
+$('#btnPoolOAuthClose').onclick = () => { stopOAuthPolling(); $('#poolOAuthBox').classList.add('hidden'); };
+$('#btnPoolOAuth').onclick = async () => {
+  stopOAuthPolling();
+  const box = $('#poolOAuthBox');
+  box.classList.remove('hidden');
+  $('#poolOAuthStatus').textContent = '正在向 WorkBuddy 申请登录链接…';
+  $('#poolOAuthUrl').textContent = '';
+  const r = await api('/api/native/pool/oauth/start', { method:'POST', body: JSON.stringify({ region: curPoolRegion() }) });
+  if (!r?.ok){ $('#poolOAuthStatus').textContent = '启动失败：' + (r?.error||''); return; }
+  $('#poolOAuthUrl').textContent = r.authUrl;
+  $('#poolOAuthLink').href = r.authUrl;
+  $('#poolOAuthStatus').textContent = '请在打开的页面完成扫码/登录（等待回调中…）';
+  oauthPollTimer = setInterval(async () => {
+    const p = await api('/api/native/pool/oauth/poll', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), state: r.state }) });
+    if (p?.status === 'done'){
+      stopOAuthPolling();
+      box.classList.add('hidden');
+      toast('已添加账号：' + (p.account?.name || ''));
+      loadPool('full');
+    } else if (p?.status === 'expired' || p?.status === 'error'){
+      stopOAuthPolling();
+      $('#poolOAuthStatus').textContent = p?.error || '登录会话已失效';
+    }
+  }, 2500);
+};
+
+$('#btnPoolTransfer').onclick = () => { $('#poolTransferBox').classList.toggle('hidden'); };
+$('#btnPoolTransferClose').onclick = () => { $('#poolTransferBox').classList.add('hidden'); };
+$('#poolImportFile').onchange = async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  $('#poolImportText').value = await f.text();
+  toast('已读取文件，请点击「脱敏预览」或「确认导入」');
+};
+$('#btnPoolExport').onclick = async () => {
+  const r = await api('/api/native/pool/export', { method:'POST', body: JSON.stringify({ region: curPoolRegion() }) });
+  if (!r?.ok){ toast('导出失败'); return; }
+  const txt = JSON.stringify(r.accounts || [], null, 2);
+  const blob = new Blob([txt], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `workbuddy-accounts-${curPoolRegion()}-${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`已导出 ${r.count||0} 个账号（注意保管凭据文件，勿上传公开仓库）`);
+};
+$('#btnPoolImportPreview').onclick = async () => {
+  const r = await api('/api/native/pool/import/preview', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), data: $('#poolImportText').value }) });
+  if (!r?.ok){ toast('解析失败：' + (r?.error||'')); return; }
+  const rows = (r.rows||[]).map(x => `<div>#${x.index} · <b>${esc(x.nickname)}</b> · ${esc(x.domain||'-')} · ${x.valid?'<span class="ok">可导入</span>':`<span class="err">跳过：${esc(x.reason)}</span>`}</div>`).join('');
+  $('#poolImportPreviewBody').innerHTML = rows || '<span style="color:var(--dim)">无有效记录</span>';
+};
+$('#btnPoolImportConfirm').onclick = async () => {
+  const r = await api('/api/native/pool/import', { method:'POST', body: JSON.stringify({ region: curPoolRegion(), data: $('#poolImportText').value }) });
+  if (!r?.ok){ toast('导入失败：' + (r?.error||'')); return; }
+  toast(`导入完成：新增 ${r.imported||0}，更新 ${r.updated||0}，跳过 ${r.skipped||0}`);
+  $('#poolTransferBox').classList.add('hidden');
+  loadPool('full');
+};
 
 $('#regionSel').onchange = doNative;
 $('#btnNativeRefresh').onclick = doNative;
@@ -891,7 +1369,7 @@ $('#btnReqAuto').onclick = () => {
 reqTimer = setInterval(loadRequests, 3000);
 setInterval(refresh, 10000);
 
-initApiBox(); needLogin(); refresh(); loadConfig(); loadSniff(); doNative(); doDiscover(); loadRequests(); loadCatalog();
+initApiBox(); needLogin(); refresh(); loadConfig(); loadSniff(); doNative(); doDiscover(); loadRequests(); loadCatalog(); loadPool('fast');
 
 // 导航状态：仅做视觉高亮，不改变任何业务逻辑
 (function navSpy(){
