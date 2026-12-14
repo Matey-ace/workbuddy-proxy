@@ -161,7 +161,7 @@ async function nativeChat(req, res, body, { limiter, stream, region, logId }) {
       res.write('data: [DONE]\n\n');
       res.end();
       Stats.record({ ok: true, model, prompt, completion: Math.ceil(completion / 6), stream: true, account: accountLabel });
-      if (logId) reqlog.finish(logId, { account: accountLabel, output: accText, tokens: { prompt, completion: Math.ceil(completion / 6) } });
+      if (logId) reqlog.finish(logId, { account: accountLabel, promptInjected: Boolean(up?.wbPromptInjected), output: accText, tokens: { prompt, completion: Math.ceil(completion / 6) } });
       return;
     }
 
@@ -205,7 +205,7 @@ async function nativeChat(req, res, body, { limiter, stream, region, logId }) {
       system_fingerprint: 'workbuddy-native',
     });
     Stats.record({ ok: true, model, prompt, completion, stream: false, account: accountLabel, tools: toolCalls.length });
-    if (logId) reqlog.finish(logId, { account: accountLabel, output: content, reasoning, toolCalls: toolCalls.length ? toolCalls : undefined, tokens: { prompt, completion } });
+    if (logId) reqlog.finish(logId, { account: accountLabel, promptInjected: Boolean(up?.wbPromptInjected), output: content, reasoning, toolCalls: toolCalls.length ? toolCalls : undefined, tokens: { prompt, completion } });
   } catch (e) {
     if (e.name === 'AbortError') {
       if (logId) reqlog.finish(logId, { status: 'aborted', account: accountLabel, output: accText });

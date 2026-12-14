@@ -34,6 +34,7 @@ WorkBuddy Proxy 是 Node.js ESM 本地服务，版本声明为 `1.0.0`。通过�
 | `src/creddecrypt.js` | 认证文件查找、实时与备份多账号扫描、字段解密、accountId 派生 |
 | `src/vault.js` | 分区（`cn`/`global`）本地账号保险箱、OAuth 网页登录、DSH 兼容导入导出 |
 | `src/pool.js` | 账号池排序（临期优先/手工顺序/余额）、冷却隔离、批量测活与跨日自动签到调度器 |
+| `src/promptInject.js` | 独立前置提示词注入（可开关、ChatML 规范化、多轮去重、多预设与按模型覆盖） |
 | `src/localdiscover.js` | 安装目录、账号摘要、版本及网关发现 |
 | `src/upstream.js` | 网页请求、字段提取、会话映射、工具提示注入 |
 | `src/auth.js` | 登录态、账号池、权重与失效处理 |
@@ -91,6 +92,10 @@ WorkBuddy Proxy 是 Node.js ESM 本地服务，版本声明为 `1.0.0`。通过�
 | `POST /api/native/pool/remove` | 从本地保险箱移除账号并记入忽略列表 |
 | `POST /api/native/pool/oauth/start`、`/oauth/poll` | 网页/扫码 OAuth 添加账号与轮询回调 |
 | `POST /api/native/pool/export`、`/import/preview`、`/import` | 账号 JSON 导出、脱敏预览与按区校验导入 |
+| `GET/POST /api/prompt-inject` | 读取 / 保存前置提示词注入配置 |
+| `POST /api/prompt-inject/toggle` | 快速开启或关闭前置提示词注入 |
+| `POST /api/prompt-inject/presets`、`/presets/delete` | 创建/更新/删除前置提示词预设 |
+| `POST /api/prompt-inject/import-file`、`/preview` | 从本机文件载入正文 / 预览实际注入结果 |
 | `GET /api/native/catalog?region=ai` | 模型、倍率、促销、余额聚合 |
 | `GET /api/native/models`、`/api/native/balance` | 分开查询目录 / 余额 |
 | `POST /api/native/refresh` | 刷新指定区域令牌 |
@@ -127,6 +132,6 @@ WorkBuddy Proxy 是 Node.js ESM 本地服务，版本声明为 `1.0.0`。通过�
 
 ## 来源与许可
 
-`creddecrypt.js` 和 `workbuddy.js` 注释记录了对 `dsh-connect-workbuddy 5.20.2` 的参考。本次仅记录已有说明，未做第三方来源或许可证审计，未上传本机提取的第三方应用片段。
+`creddecrypt.js` 和 `workbuddy.js` 注释记录了对 `dsh-connect-workbuddy` 的参考；`promptInject.js` 的前置提示词规范化与去重设计参考了 [YuJunZhiXue/dsh-purge](https://github.com/YuJunZhiXue/dsh-purge)（MIT）。仓库仅保留通用实现代码，不含任何第三方私有插件切片或个人提示词正文。
 
 本仓库未新增开源许可证；`package.json` 的 `private: true` 表示 npm 发布保护，与 GitHub 可见性是独立设置。首次上传选择私有仓库。依赖许可按随包声明保留。

@@ -223,6 +223,7 @@
   <div class="status-tags" role="status">
     <span class="tag" id="tagUpstream">-</span>
     <span class="tag" id="tagAuth">未配置</span>
+    <span class="tag" id="tagPromptInject">前置注入：关</span>
     <span class="tag" id="tagQueue">队列 0</span>
   </div>
   <span style="margin-left:auto;display:flex;gap:8px;align-items:center" id="loginBox">
@@ -241,6 +242,7 @@
   <div class="nav-group">
     <div class="nav-label">监控</div>
     <a class="nav-link" href="#poolBox">账号池与签到</a>
+    <a class="nav-link" href="#promptInjectBox">前置提示词注入</a>
     <a class="nav-link" href="#catalogBox">模型目录</a>
     <a class="nav-link" href="#reqBox">调用记录</a>
     <a class="nav-link" href="#nativeBox">原生直连</a>
@@ -380,6 +382,86 @@
     </div>
 
     <div id="poolResultBox" class="subbox hidden"></div>
+  </section>
+
+  <section id="promptInjectBox">
+    <div class="sec-head">
+      <span class="sec-tag step">PROMPT</span>
+      <div><h2>前置提示词注入（可开关）</h2><p class="sec-desc">参考 DSH <code>dsh-purge</code> 设计的独立提示词前置注入层：支持一键开关、ChatML 规范化、多轮去重、多套预设与按模型切换。</p></div>
+      <div class="sec-ctrl" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="tag" id="piStatusTag">已关闭</span>
+        <label class="chk-label" style="font-weight:600"><input type="checkbox" id="piEnabled" /> 启用前置注入</label>
+      </div>
+    </div>
+
+    <div class="pool-bar">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:12px;color:var(--txt-2);font-weight:500">注入模式</span>
+        <select id="piMode" class="inline-select">
+          <option value="prepend">prepend（前置到 System 开头）</option>
+          <option value="replace">replace（替换原有 System）</option>
+          <option value="append">append（追加到 System 末尾）</option>
+        </select>
+      </div>
+      <label class="chk-label"><input type="checkbox" id="piNormalizeChatml" checked /> 规范 ChatML 换行与闭合</label>
+      <label class="chk-label"><input type="checkbox" id="piDedupe" checked /> 多轮去重防叠加</label>
+      <label class="chk-label"><input type="checkbox" id="piStripIdentity" /> 清洗下游默认身份句</label>
+    </div>
+
+    <div class="row" style="margin-bottom:12px">
+      <div>
+        <label>当前生效预设</label>
+        <select id="piActivePreset"><option value="">直接编辑主正文（不使用预设）</option></select>
+      </div>
+      <div>
+        <label>预设 ID（字母/数字/._-）</label>
+        <input id="piPresetId" placeholder="例如：default-ops" />
+      </div>
+      <div>
+        <label>预设名称</label>
+        <input id="piPresetName" placeholder="例如：通用执行规则" />
+      </div>
+      <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">
+        <button class="ghost" id="btnPiSavePreset" type="button">存为预设</button>
+        <button class="ghost" id="btnPiDelPreset" type="button" style="color:var(--err)">删除预设</button>
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <label style="margin:0">前置注入正文（支持标准文本或 <code>&lt;|im_start|&gt;system:</code> / <code>&lt;project_instructions&gt;</code>）</label>
+      <span class="mono" id="piSizeInfo" style="font-size:11px;color:var(--dim)">0 chars · 0 B</span>
+    </div>
+    <textarea id="piPrompt" style="min-height:150px" placeholder="在这里输入要注入到每次对话开头的前置提示词，或从本机文件载入…"></textarea>
+
+    <div class="row" style="margin-top:12px;margin-bottom:12px">
+      <div>
+        <label>可选后置提示词（追加在 System 末尾）</label>
+        <textarea id="piPostPrompt" style="min-height:64px" placeholder="可选：追加在 System 结尾的内容"></textarea>
+      </div>
+      <div>
+        <label>按模型覆盖（JSON：模型名或通配符 → 预设 ID 或 "__off__" 禁用）</label>
+        <textarea id="piModelOverrides" style="min-height:64px" placeholder='{"deepseek-*":"default-ops","gpt-*":"__off__"}'></textarea>
+      </div>
+    </div>
+
+    <div class="row" style="margin-bottom:10px">
+      <div style="grid-column:span 2">
+        <label>从本机提示词文件载入（仅主动点击时读取，不会自动扫描或上传）</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="piLocalPath" style="flex:1;min-width:220px" placeholder="~/.dsh/prompt-inject.md" />
+          <button class="ghost" id="btnPiImportLocal" type="button">读取本机文件</button>
+          <input type="file" id="piFileUpload" accept=".md,.txt,text/plain,text/markdown" style="width:auto;padding:4px 8px" />
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnPiSave" type="button">保存注入配置</button>
+      <button class="ghost" id="btnPiPreview" type="button">预览注入效果</button>
+      <button class="ghost" id="btnPiClear" type="button">清空正文</button>
+    </div>
+
+    <div id="piPreviewBox" class="subbox hidden"></div>
   </section>
 
   <section id="catalogBox">
@@ -649,6 +731,12 @@ async function refresh(){
   const cur = s.current||{};
   $('#tagAuth').textContent = cur.cookieLen ? `已登录 ${cur.id} (cookie ${cur.cookieLen}B)` : '未配置凭证';
   $('#tagAuth').className = 'tag ' + (cur.cookieLen ? 'ok' : 'err');
+  const pi = s.promptInject || {};
+  const piTag = $('#tagPromptInject');
+  if (piTag) {
+    piTag.textContent = pi.enabled ? `前置注入：开 (${pi.mode||'prepend'})` : '前置注入：关';
+    piTag.className = 'tag ' + (pi.enabled ? 'ok' : '');
+  }
   $('#tagQueue').textContent = `队列 ${s.queue?.active||0}/${s.queue?.max||0} 等待 ${s.queue?.queued||0}`;
 
   const st = s.stats||{}; const t = st.total||{};
@@ -1369,7 +1457,246 @@ $('#btnReqAuto').onclick = () => {
 reqTimer = setInterval(loadRequests, 3000);
 setInterval(refresh, 10000);
 
-initApiBox(); needLogin(); refresh(); loadConfig(); loadSniff(); doNative(); doDiscover(); loadRequests(); loadCatalog(); loadPool('fast');
+// ---------------- 前置提示词注入（可开关） ----------------
+let piSnapshot = null;
+
+function updatePiSize(){
+  const txt = $('#piPrompt')?.value || '';
+  const bytes = new TextEncoder().encode(txt).length;
+  const el = $('#piSizeInfo');
+  if (el) el.textContent = `${txt.length} chars · ${bytes} B`;
+}
+
+function updatePiStatusBadges(cfg){
+  const on = cfg?.enabled === true;
+  const st = $('#piStatusTag');
+  if (st){
+    st.textContent = on ? `已开启 · ${cfg.mode||'prepend'}` : '已关闭';
+    st.className = 'tag ' + (on ? 'ok' : '');
+  }
+  const top = $('#tagPromptInject');
+  if (top){
+    top.textContent = on ? `前置注入：开 (${cfg.mode||'prepend'})` : '前置注入：关';
+    top.className = 'tag ' + (on ? 'ok' : '');
+  }
+}
+
+function renderPromptInject(snap){
+  piSnapshot = snap;
+  const cfg = snap?.config || {};
+  $('#piEnabled').checked = cfg.enabled === true;
+  $('#piMode').value = cfg.mode || 'prepend';
+  $('#piNormalizeChatml').checked = cfg.normalizeChatml !== false;
+  $('#piDedupe').checked = cfg.dedupe !== false;
+  $('#piStripIdentity').checked = cfg.stripIdentity === true;
+
+  const sel = $('#piActivePreset');
+  const presets = Array.isArray(cfg.presets) ? cfg.presets : [];
+  sel.innerHTML = '<option value="">直接编辑主正文（不使用预设）</option>' + presets.map(p =>
+    `<option value="${esc(p.id)}">${esc(p.name||p.id)} (${esc(p.id)})</option>`
+  ).join('');
+  sel.value = cfg.activePresetId || '';
+
+  const activePreset = presets.find(p => p.id === cfg.activePresetId);
+  $('#piPrompt').value = activePreset ? (activePreset.content || '') : (cfg.prompt || '');
+  $('#piPresetId').value = activePreset ? activePreset.id : '';
+  $('#piPresetName').value = activePreset ? (activePreset.name || '') : '';
+  $('#piPostPrompt').value = cfg.postPrompt || '';
+  $('#piModelOverrides').value = JSON.stringify(cfg.modelOverrides || {}, null, 2);
+
+  if (snap?.defaultLocalPath && !$('#piLocalPath').value){
+    $('#piLocalPath').value = snap.defaultLocalPath;
+  }
+  updatePiSize();
+  updatePiStatusBadges(cfg);
+}
+
+async function loadPromptInject(){
+  const r = await api('/api/prompt-inject');
+  if (!r || !r.ok) return;
+  renderPromptInject(r);
+}
+
+$('#piPrompt').addEventListener('input', updatePiSize);
+
+$('#piEnabled').onchange = async () => {
+  const enabled = $('#piEnabled').checked;
+  const r = await api('/api/prompt-inject/toggle', { method:'POST', body: JSON.stringify({ enabled }) });
+  if (r?.ok){
+    updatePiStatusBadges(r.config);
+    toast(enabled ? '前置提示词注入已开启' : '前置提示词注入已关闭');
+  } else {
+    $('#piEnabled').checked = !enabled;
+    toast('切换失败：' + (r?.error||''));
+  }
+};
+
+$('#piActivePreset').onchange = () => {
+  const pid = $('#piActivePreset').value;
+  const cfg = piSnapshot?.config || {};
+  const preset = (cfg.presets || []).find(p => p.id === pid);
+  if (preset){
+    $('#piPresetId').value = preset.id;
+    $('#piPresetName').value = preset.name || '';
+    $('#piPrompt').value = preset.content || '';
+  } else {
+    $('#piPresetId').value = '';
+    $('#piPresetName').value = '';
+    $('#piPrompt').value = cfg.prompt || '';
+  }
+  updatePiSize();
+};
+
+$('#btnPiSave').onclick = async () => {
+  let overrides = {};
+  try {
+    overrides = JSON.parse($('#piModelOverrides').value || '{}');
+  } catch {
+    toast('按模型覆盖规则不是合法 JSON');
+    return;
+  }
+  const activePresetId = $('#piActivePreset').value;
+  // 若选中了预设，保存同时更新该预设正文；否则保存为主正文
+  if (activePresetId){
+    const pr = await api('/api/prompt-inject/presets', {
+      method:'POST',
+      body: JSON.stringify({
+        id: activePresetId,
+        name: $('#piPresetName').value || activePresetId,
+        content: $('#piPrompt').value,
+        activate: true,
+      }),
+    });
+    if (!pr?.ok){ toast('保存预设失败：' + (pr?.error||'')); return; }
+  }
+  const r = await api('/api/prompt-inject', {
+    method:'POST',
+    body: JSON.stringify({
+      enabled: $('#piEnabled').checked,
+      mode: $('#piMode').value,
+      normalizeChatml: $('#piNormalizeChatml').checked,
+      dedupe: $('#piDedupe').checked,
+      stripIdentity: $('#piStripIdentity').checked,
+      ...(activePresetId ? {} : { prompt: $('#piPrompt').value }),
+      postPrompt: $('#piPostPrompt').value,
+      activePresetId,
+      modelOverrides: overrides,
+    }),
+  });
+  if (r?.ok){
+    renderPromptInject(r);
+    toast('前置注入配置已保存');
+  } else {
+    toast('保存失败：' + (r?.error||''));
+  }
+};
+
+$('#btnPiSavePreset').onclick = async () => {
+  const id = ($('#piPresetId').value || '').trim();
+  if (!id){ toast('请填写预设 ID'); return; }
+  const r = await api('/api/prompt-inject/presets', {
+    method:'POST',
+    body: JSON.stringify({
+      id,
+      name: ($('#piPresetName').value || '').trim() || id,
+      content: $('#piPrompt').value,
+      activate: true,
+    }),
+  });
+  if (r?.ok){
+    renderPromptInject(r);
+    toast(`已保存并激活预设：${id}`);
+  } else {
+    toast('保存预设失败：' + (r?.error||''));
+  }
+};
+
+$('#btnPiDelPreset').onclick = async () => {
+  const id = $('#piActivePreset').value || ($('#piPresetId').value || '').trim();
+  if (!id){ toast('请先选择要删除的预设'); return; }
+  const r = await api('/api/prompt-inject/presets/delete', { method:'POST', body: JSON.stringify({ id }) });
+  if (r?.ok){
+    renderPromptInject(r);
+    toast(`已删除预设：${id}`);
+  } else {
+    toast('删除失败：' + (r?.error||''));
+  }
+};
+
+$('#btnPiImportLocal').onclick = async () => {
+  const p = ($('#piLocalPath').value || '').trim();
+  const r = await api('/api/prompt-inject/import-file', { method:'POST', body: JSON.stringify({ path: p, apply: false }) });
+  if (r?.ok){
+    $('#piActivePreset').value = '';
+    $('#piPrompt').value = r.content || '';
+    updatePiSize();
+    toast(`已读取 ${r.bytes||0}B（点击「保存注入配置」生效）`);
+  } else {
+    toast('读取失败：' + (r?.error||''));
+  }
+};
+
+$('#piFileUpload').onchange = async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  $('#piActivePreset').value = '';
+  $('#piPrompt').value = await f.text();
+  updatePiSize();
+  toast('已载入上传文件到编辑框（点击「保存注入配置」生效）');
+};
+
+$('#btnPiClear').onclick = () => {
+  $('#piPrompt').value = '';
+  updatePiSize();
+};
+
+$('#btnPiPreview').onclick = async () => {
+  let overrides = {};
+  try { overrides = JSON.parse($('#piModelOverrides').value || '{}'); } catch {}
+  const activePresetId = $('#piActivePreset').value;
+  const presets = Array.isArray(piSnapshot?.config?.presets) ? [...piSnapshot.config.presets] : [];
+  if (activePresetId){
+    const idx = presets.findIndex(p => p.id === activePresetId);
+    if (idx >= 0) presets[idx] = { ...presets[idx], content: $('#piPrompt').value };
+  }
+  const r = await api('/api/prompt-inject/preview', {
+    method:'POST',
+    body: JSON.stringify({
+      model: 'glm-5.3',
+      messages: [
+        { role: 'system', content: 'You are a helpful assistant.' },
+        { role: 'user', content: '你好，这是一条测试消息' },
+      ],
+      configOverride: {
+        enabled: $('#piEnabled').checked,
+        mode: $('#piMode').value,
+        normalizeChatml: $('#piNormalizeChatml').checked,
+        dedupe: $('#piDedupe').checked,
+        stripIdentity: $('#piStripIdentity').checked,
+        ...(activePresetId ? {} : { prompt: $('#piPrompt').value }),
+        postPrompt: $('#piPostPrompt').value,
+        activePresetId,
+        presets,
+        modelOverrides: overrides,
+      },
+    }),
+  });
+  const box = $('#piPreviewBox');
+  box.classList.remove('hidden');
+  if (!r?.ok){
+    box.innerHTML = `<span class="err">预览失败：${esc(r?.error||'')}</span>`;
+    return;
+  }
+  const m = r.meta || {};
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <b>注入预览（${m.injected ? '<span class="ok">会注入</span>' : `<span class="warn">未注入：${esc(m.reason)}</span>`} · 模式 ${esc(m.mode)} · 前置 ${m.prefixBytes||0}B）</b>
+      <button class="ghost mini-btn" type="button" onclick="document.getElementById('piPreviewBox').classList.add('hidden')">关闭</button>
+    </div>
+    <pre style="margin:0;max-height:260px">${esc(JSON.stringify(r.messages, null, 2))}</pre>`;
+};
+
+initApiBox(); needLogin(); refresh(); loadConfig(); loadSniff(); doNative(); doDiscover(); loadRequests(); loadCatalog(); loadPool('fast'); loadPromptInject();
 
 // 导航状态：仅做视觉高亮，不改变任何业务逻辑
 (function navSpy(){

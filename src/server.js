@@ -12,6 +12,7 @@ import * as localdiscover from './localdiscover.js';
 import * as wb from './workbuddy.js';
 import * as vault from './vault.js';
 import * as pool from './pool.js';
+import * as promptInject from './promptInject.js';
 import * as reqlog from './reqlog.js';
 import { Stats } from './stats.js';
 import { Limiter } from './queue.js';
@@ -227,6 +228,7 @@ async function handleAdminApi(req, res, p, url) {
 
   if (p === '/api/status' && method === 'GET') {
     const cur = auth.current();
+    const pi = promptInject.readPromptInjectConfig();
     return send({
       ok: true,
       accounts: auth.getAll().map((a) => ({ id: a.id, enabled: a.enabled, fails: a.fails, weight: a.weight, hasCookie: !!a.cookie, hasBearer: !!a.bearer, lastUsed: a.lastUsed })),
@@ -241,6 +243,12 @@ async function handleAdminApi(req, res, p, url) {
       ca: mitm.caExists() ? mitm.caPath() : null,
       configPath: path.join(runtimePaths().ROOT, 'config.json'),
       apiKey: SERVER.apiKey || '',
+      promptInject: {
+        enabled: pi.enabled,
+        mode: pi.mode,
+        activePresetId: pi.activePresetId,
+        promptBytes: Buffer.byteLength(pi.prompt || '', 'utf8'),
+      },
       endpoints: {
         openai: '/v1/chat/completions',
         anthropic: '/v1/messages',
@@ -250,6 +258,74 @@ async function handleAdminApi(req, res, p, url) {
       host: SERVER.host,
       port: SERVER.port,
     });
+  }
+
+  // ---------- 前置提示词注入 ----------
+  if (p === '/api/prompt-inject' && method === 'GET') {
+    return send(promptInject.getPromptInjectSnapshot());
+  }
+  if (p === '/api/prompt-inject' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    try {
+      promptInject.savePromptInjectConfig({
+        ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+        ...(b.mode !== undefined ? { mode: b.mode } : {}),
+        ...(b.normalizeChatml !== undefined ? { normalizeChatml: b.normalizeChatml } : {}),
+        ...(b.dedupe !== undefined ? { dedupe: b.dedupe } : {}),
+        ...(b.stripIdentity !== undefined ? { stripIdentity: b.stripIdentity } : {}),
+        ...(b.prompt !== undefined ? { prompt: b.prompt } : {}),
+        ...(b.postPrompt !== undefined ? { postPrompt: b.postPrompt } : {}),
+        ...(b.activePresetId !== undefined ? { activePresetId: b.activePresetId } : {}),
+        ...(b.modelOverrides !== undefined ? { modelOverrides: b.modelOverrides } : {}),
+      });
+      return send(promptInject.getPromptInjectSnapshot());
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
+  }
+  if (p === '/api/prompt-inject/toggle' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    if (typeof b.enabled !== 'boolean') return send({ ok: false, error: 'enabled 必须是布尔值' }, 400);
+    const config = promptInject.setPromptInjectEnabled(b.enabled);
+    return send({ ok: true, enabled: config.enabled, config });
+  }
+  if (p === '/api/prompt-inject/presets' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    try {
+      promptInject.savePreset({ id: b.id, name: b.name, content: b.content, activate: b.activate === true });
+      return send(promptInject.getPromptInjectSnapshot());
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
+  }
+  if (p === '/api/prompt-inject/presets/delete' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    try {
+      promptInject.deletePreset(b.id);
+      return send(promptInject.getPromptInjectSnapshot());
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
+  }
+  if (p === '/api/prompt-inject/import-file' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    try {
+      const imp = promptInject.importFromLocalFile(b.path || '');
+      if (b.apply === true) {
+        promptInject.savePromptInjectConfig({ prompt: imp.content, activePresetId: '' });
+      }
+      return send({ ...imp, snapshot: b.apply === true ? promptInject.getPromptInjectSnapshot() : undefined });
+    } catch (e) {
+      return send({ ok: false, error: e.message }, 400);
+    }
+  }
+  if (p === '/api/prompt-inject/preview' && method === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    const cur = promptInject.readPromptInjectConfig();
+    const cfg = b.configOverride && typeof b.configOverride === 'object' ? { ...cur, ...b.configOverride } : cur;
+    const msgs = Array.isArray(b.messages) && b.messages.length ? b.messages : [{ role: 'user', content: '你好，这是一条预览测试消息' }];
+    const resObj = promptInject.applyPromptInjection({ model: b.model || 'glm-5.3', messages: msgs }, { config: cfg });
+    return send({ ok: true, meta: resObj.meta, messages: resObj.payload.messages });
   }
 
   if (p === '/api/config' && method === 'GET') return send({ ...runtimeSnapshot() });

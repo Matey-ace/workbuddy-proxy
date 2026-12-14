@@ -170,7 +170,7 @@ async function nativeMessages(req, res, body, { limiter, logId }) {
       send('message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: outputTokens || Math.ceil(text.length / 3) } });
       send('message_stop', { type: 'message_stop' });
       res.end();
-      if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
+      if (logId) reqlog.finish(logId, { account: accountLabel, promptInjected: Boolean(up?.wbPromptInjected), output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
     } else {
       const content = [];
       if (text) content.push({ type: 'text', text });
@@ -191,7 +191,7 @@ async function nativeMessages(req, res, body, { limiter, logId }) {
         stop_sequence: null,
         usage: { input_tokens: 0, output_tokens: outputTokens || Math.ceil(text.length / 3) },
       });
-      if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
+      if (logId) reqlog.finish(logId, { account: accountLabel, promptInjected: Boolean(up?.wbPromptInjected), output: text, tokens: { completion: outputTokens || Math.ceil(text.length / 3) } });
     }
     Stats.record({ ok: true, model, prompt: 0, completion: outputTokens || Math.ceil(text.length / 3), stream, account: accountLabel, tools: toolBuf.size });
   } catch (e) {

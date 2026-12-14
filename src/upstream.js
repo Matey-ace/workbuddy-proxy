@@ -5,6 +5,7 @@ import path from 'node:path';
 import { UPSTREAM, AUTH, SERVER, DATA_DIR } from './config.js';
 import log from './logger.js';
 import * as auth from './auth.js';
+import { applyPromptInjection } from './promptInject.js';
 
 export class UpstreamError extends Error {
   constructor(message, { status = 502, auth = false, retryable = false, detail = '' } = {}) {
@@ -113,10 +114,17 @@ export function toUpstreamBody(req, { convId, stream }) {
     body[UPSTREAM.convIdKey] = convId;
     delete body.conversation_id;
   }
+  // 前置提示词注入（可开关，仅当启用且非空时插入）
+  const inj = applyPromptInjection({ model: body.model, messages });
+  const activeMsgs = inj.payload.messages || messages;
+  body.messages = activeMsgs;
   // 工具定义走提示词注入（网页端通常不支持 function calling 协议）
-  const sys = injectTools(messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n'), req.tools);
+  const sys = injectTools(
+    activeMsgs.filter((m) => m.role === 'system' || m.role === 'developer').map((m) => m.content).join('\n\n'),
+    req.tools
+  );
   if (sys) {
-    const others = messages.filter((m) => m.role !== 'system');
+    const others = activeMsgs.filter((m) => m.role !== 'system' && m.role !== 'developer');
     body.messages = [{ role: 'system', content: sys }, ...others];
   }
   return body;

@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolveTokens } from './creddecrypt.js';
 import { deriveStableConversationId, stableEnabled } from './affinity.js';
+import { applyPromptInjection } from './promptInject.js';
 import * as vault from './vault.js';
 import log from './logger.js';
 
@@ -130,8 +131,9 @@ function baseHeaders(cred, { conversation = false, productConfig = false, body =
   return h;
 }
 
-export function prepareBody(body, region) {
-  const out = { ...body };
+export function prepareBodyWithMeta(body, region) {
+  const { payload: injected, meta } = applyPromptInjection({ ...body });
+  const out = { ...injected };
   if (productOfRegion(region) === 'ai') {
     out.stream = true;
     const msgs = Array.isArray(out.messages) ? out.messages : [];
@@ -139,7 +141,11 @@ export function prepareBody(body, region) {
       out.messages = [{ role: 'system', content: DEFAULT_SYSTEM_PROMPT }, ...msgs];
     }
   }
-  return out;
+  return { payload: out, promptInjected: Boolean(meta?.injected) };
+}
+
+export function prepareBody(body, region) {
+  return prepareBodyWithMeta(body, region).payload;
 }
 
 // 容错的 JSON 读取（上游偶尔返回多余内容）
@@ -221,10 +227,13 @@ export async function refreshAccessToken(region = 'cn', accountId = '') {
   return r;
 }
 
-function attachAccountMeta(res, cred) {
-  if (res && typeof res === 'object' && cred) {
-    res.wbAccountId = cred.accountId || '';
-    res.wbAccountName = cred.accountName || cred.name || cred.uid || (cred.accountId ? cred.accountId.slice(0, 8) : '');
+function attachAccountMeta(res, cred, promptInjected = false) {
+  if (res && typeof res === 'object') {
+    if (cred) {
+      res.wbAccountId = cred.accountId || '';
+      res.wbAccountName = cred.accountName || cred.name || cred.uid || (cred.accountId ? cred.accountId.slice(0, 8) : '');
+    }
+    res.wbPromptInjected = Boolean(promptInjected);
   }
   return res;
 }
@@ -237,7 +246,7 @@ export async function chatCompletions(body, { signal, retryOnAuth = true, region
   const pool = await getPool();
   const reg = vault.normalizeRegion(region);
   const prefs = pool.readPoolPrefs(reg);
-  const payload = prepareBody(body, reg);
+  const { payload, promptInjected } = prepareBodyWithMeta(body, reg);
   const bodyJson = JSON.stringify(payload);
 
   const tried = new Set();
@@ -289,7 +298,7 @@ export async function chatCompletions(body, { signal, retryOnAuth = true, region
 
     if (res.ok) {
       if (cred.accountId) pool.recordLiveSuccess(reg, cred.accountId, cred.accountName, payload.model);
-      return attachAccountMeta(res, cred);
+      return attachAccountMeta(res, cred, promptInjected);
     }
 
     let errText = await res.text().catch(() => '');
@@ -318,7 +327,7 @@ export async function chatCompletions(body, { signal, retryOnAuth = true, region
           const retryRes = await sendOnce(refreshedCred);
           if (retryRes.ok) {
             if (cred.accountId) pool.recordLiveSuccess(reg, cred.accountId, cred.accountName, payload.model);
-            return attachAccountMeta(retryRes, refreshedCred);
+            return attachAccountMeta(retryRes, refreshedCred, promptInjected);
           }
           res = retryRes;
           errText = await res.text().catch(() => '');
@@ -341,7 +350,8 @@ export async function chatCompletions(body, { signal, retryOnAuth = true, region
 
     lastResponse = attachAccountMeta(
       new Response(errText, { status: res.status, statusText: res.statusText, headers: res.headers }),
-      cred
+      cred,
+      promptInjected
     );
 
     if (prefs.enabled && cred.accountId && pool.isFailoverWorthy(finalKind, res.status)) {

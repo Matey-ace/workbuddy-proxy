@@ -112,3 +112,6 @@ const pathMod = await import('node:path');
 const { fileURLToPath } = await import('node:url');
 const __dir = pathMod.dirname(fileURLToPath(import.meta.url));
 execFileSync(process.execPath, [pathMod.join(__dir, 'pool.test.js')], { stdio: 'inherit' });
+
+console.log('[4] 前置提示词注入自测');
+execFileSync(process.execPath, [pathMod.join(__dir, 'promptInject.test.js')], { stdio: 'inherit' });

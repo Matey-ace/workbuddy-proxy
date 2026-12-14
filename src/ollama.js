@@ -119,7 +119,7 @@ async function nativeOllamaChat(req, res, body, { limiter, logId }) {
       json(res, 200, { ...fin, message: { role: 'assistant', content: text } });
     }
     Stats.record({ ok: true, model, prompt: 0, completion: Math.ceil(text.length / 3), stream, account: accountLabel });
-    if (logId) reqlog.finish(logId, { account: accountLabel, output: text, tokens: { completion: Math.ceil(text.length / 3) } });
+    if (logId) reqlog.finish(logId, { account: accountLabel, promptInjected: Boolean(up?.wbPromptInjected), output: text, tokens: { completion: Math.ceil(text.length / 3) } });
   } catch (e) {
     if (e.name === 'AbortError') {
       if (logId) reqlog.finish(logId, { status: 'aborted', account: accountLabel });

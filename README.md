@@ -15,6 +15,7 @@
 | 原生直连 | 读取本机 WorkBuddy 登录资料，支持国内版和国际版 |
 | 多账号池与容灾 | 本地加密保险箱（桌面实时/备份只读扫描 + OAuth 网页登录 + JSON 导入导出）；按临期积分/手工顺序/余额自动排序；请求前与故障（402/401/429/5xx）自动换号 |
 | 每日签到与自动签到 | 支持国内版单号/批量幂等签到（跳过企业账号与已签账号）、签到后自动刷新余额解除耗尽隔离，支持跨日指数退避自动签到 |
+| 前置提示词注入（可开关） | 独立前置注入层（参考 `YuJunZhiXue/dsh-purge`），支持一键开关、ChatML 规范化、多轮去重、多预设与按模型覆盖 |
 | 网页适配 | Cookie / Bearer、可配上游路径、响应字段路径、会话映射 |
 | 工具调用 | 原生模式转发上游工具协议；网页模式通过提示词和增量解析器适配 |
 | 管理台 | 配置、模型与额度、账号池、调用记录、日志、本机发现、抓包 |
@@ -144,6 +145,14 @@ print(reply.choices[0].message.content)
    - 点击「签到」或「一键签到勾选账号」，先查只读状态接口，已签或企业账号自动跳过，避免重复写入；签到成功后自动刷新余额，若余额大于 0 自动解除「积分耗尽」隔离。
    - 勾选「每天自动签到」后，后台按需调度执行，遇到失败按 `30s → 60s → 120s → 300s → 900s → 30m` 退避重试，并在本地午夜跨日后自动开始新一天的签到。
 
+## 前置提示词注入（可开关）
+
+参考 `YuJunZhiXue/dsh-purge`（MIT）设计的独立提示词前置注入层位于管理台「**前置提示词注入（可开关）**」（`#promptInjectBox`），配置持久化在 `data/prompt-inject.json`（默认关闭，不会改动未开启时的请求）：
+
+- **一键开关与三种注入模式**：通过页面顶部开关或 `POST /api/prompt-inject/toggle` 实时启停；支持 `prepend`（前置到 System 开头）、`replace`（替换原有 System）与 `append`（追加到 System 末尾），同时覆盖原生直连与网页适配两种上游通道。
+- **ChatML 规范化与多轮去重**：可选自动拆分粘连的 `<|im_start|>system:<project_instructions>` 并补全闭合 `</project_instructions>`，自动剔除多轮历史中的重复片段，以及可选清洗下游客户端/宿主的默认身份声明。
+- **多套预设、按模型覆盖与本机文件载入**：支持保存多套预设，通过 `modelOverrides` 按精确模型名或通配符（如 `deepseek-*`、`__off__`）选择预设或单独禁用，并支持从本机提示词文件（默认 `~/.dsh/prompt-inject.md`，仅在用户主动点击时读取）或浏览器上传载入正文。
+
 **会话亲和性**：`X-Conversation-ID` 取 `SHA-256(model + system + 首条真实 user)` 的前 16 字节，
 按 v4 形状格式化；`X-Conversation-Request-ID` 与 `-Message-ID` 仍每次新生成。
 宿主注入的上下文块（`<system-reminder>` 等）不参与派生，避免亲和性失效。
@@ -199,14 +208,16 @@ npm start
 | `WORKBUDDY_AI_ELECTRON_BIN` | 自动发现 | 国际版可执行文件路径覆盖 |
 | `WB_STABLE_CONVERSATION_ID` | `1` | 会话亲和性；`0` 关闭 |
 | `WB_PRODUCT_UA` / `WB_GLOBAL_PRODUCT_UA` | `WorkBuddy/5.8.3 …` | `/v3/config` 目录请求的 UA |
+| `WB_PROMPT_INJECT` | 空 | `0`/`false`/`off` 强制禁用前置注入；首次未配置时 `1`/`true`/`on` 默认开启 |
 
 更多变量见 [.env.example](.env.example) 与 [项目资料](docs/PROJECT_GUIDE.md)。默认密钥只适合本机试用；如调整监听地址，应同时设置自己的 API Key、管理口令及访问来源限制。调用记录包含完整对话内容，应按本机数据管理。
 
 ## 验证与维护
 
 ```powershell
-npm run selftest          # 工具调用解析器 + 会话亲和性 + 账号池与签到自测
+npm run selftest          # 工具调用解析器 + 会话亲和性 + 账号池 + 前置注入自测
 node scripts/pool.test.js # 独立运行账号池、导入导出、排序、签到与模拟容灾集成测试
+node scripts/promptInject.test.js # 独立运行前置提示词注入与动态开关测试
 node scripts/e2e.js       # 本地模拟上游，三套协议与鉴权
 node scripts/live.js      # 已启动服务的真实上游验证，会发起模型调用
 node scripts/uicheck.js   # 渲染管理台，抓取 JS 错误与布局问题
